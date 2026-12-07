@@ -34,12 +34,16 @@ test('boardIssue: ranks must be exactly 1..n once each', () => {
   assert.match(boardIssue(twice, snap) ?? '', /rank/);
 });
 
-test('boardIssue: implied value must fall as rank rises, and not be all one value', () => {
+test('boardIssue: implied value must not rise as rank rises, a tie between two rows is allowed, and not all one value', () => {
   const snap = bigSnapshot();
   const board = buildBoard(snap);
   const rise = copy(board);
   rise[1]!.implied_value_usd = rise[0]!.implied_value_usd + 1;
   assert.match(boardIssue(rise, snap) ?? '', /rank 2|does not fall/);
+  // Two protocols with the same evidence share one value: the gate refuses a rise, not a tie.
+  const tied = copy(board);
+  tied[1]!.implied_value_usd = tied[0]!.implied_value_usd;
+  assert.equal(boardIssue(tied, snap), null);
   const flat = copy(board).map((r) => ({ ...r, implied_value_usd: 7 }));
   assert.match(boardIssue(flat, snap) ?? '', /same/);
 });

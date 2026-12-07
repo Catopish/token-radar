@@ -218,6 +218,8 @@ test('buildBoard: ranks run 1..N by implied value and ties break by slug', () =>
     [1, 2, 3, 4],
   );
   for (let i = 1; i < board.length; i++) assert.ok(board[i]!.implied_value_usd <= board[i - 1]!.implied_value_usd);
+  // Two records with the same evidence share one value: ranks 2 and 3 go to them by slug, with no forced difference.
+  assert.equal(board[1]!.implied_value_usd, board[2]!.implied_value_usd);
   assert.ok(board.every((r) => Number.isSafeInteger(r.implied_value_usd) && r.implied_value_usd > 0 && r.implied_value_usd <= 1e14));
 });
 

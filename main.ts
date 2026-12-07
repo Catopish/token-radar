@@ -10,10 +10,11 @@
 //
 // Node 22.18 or later, standard library only: the .ts files run as they are, no build step.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseSnapshot } from './lib/snapshot.ts';
+import { SnapshotError, parseSnapshot } from './lib/snapshot.ts';
+import type { Snapshot } from './lib/snapshot.ts';
 import { MODEL_VERSION, buildRadar } from './lib/model.ts';
 import { boardFile, boardIssue, dataScript } from './lib/output.ts';
 import { DossierError, buildDossier } from './vendor/makefun-board.ts';
@@ -44,6 +45,33 @@ function fail(problem: string): never {
   process.exit(1);
 }
 
+/** The output's modes, set from creation: files 0644 and directories 0755 whatever the shell's umask, so
+ * the page and its images are readable by whoever serves them. */
+const FILE_MODE = 0o644;
+const DIR_MODE = 0o755;
+
+/** `path` and every missing directory above it, each made and set at DIR_MODE; one that already stands is left as its owner set it. */
+function makeDir(path: string): void {
+  const missing: string[] = [];
+  for (let at = path; !existsSync(at); at = dirname(at)) missing.unshift(at);
+  for (const each of missing) {
+    mkdirSync(each, { mode: DIR_MODE });
+    chmodSync(each, DIR_MODE);
+  }
+}
+
+/** A file written at FILE_MODE. */
+function writeAt(path: string, data: string | Buffer): void {
+  writeFileSync(path, data, { mode: FILE_MODE });
+  chmodSync(path, FILE_MODE);
+}
+
+/** A file copied at FILE_MODE. */
+function copyAt(from: string, to: string): void {
+  copyFileSync(from, to);
+  chmodSync(to, FILE_MODE);
+}
+
 const inputArg = arg('input', '/input');
 const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
 if (!existsSync(inputFile)) {
@@ -53,25 +81,35 @@ if (!existsSync(inputFile)) {
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 // The snapshot, the board, and the gate's reading of the board, before anything is written.
-const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
+/** The snapshot, or the one reason it is not a snapshot: a refusal, never a stack trace. */
+function readSnapshot(path: string): Snapshot {
+  try {
+    return parseSnapshot(readFileSync(path, 'utf8'));
+  } catch (err) {
+    if (err instanceof SnapshotError) fail(err.message);
+    throw err;
+  }
+}
+
+const snapshot = readSnapshot(inputFile);
 const radar = buildRadar(snapshot);
 const issue = boardIssue(radar.board, snapshot);
 if (issue !== null) fail(`the model wrote a board the gate refuses: ${issue}`);
 
-mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'board.json'), `${JSON.stringify(boardFile(radar.board, snapshot), null, 1)}\n`);
-writeFileSync(join(out, 'data.js'), dataScript(radar, snapshot));
+makeDir(out);
+writeAt(join(out, 'board.json'), `${JSON.stringify(boardFile(radar.board, snapshot), null, 1)}\n`);
+writeAt(join(out, 'data.js'), dataScript(radar, snapshot));
 
 /** Every regular file in `from`, dotfiles skipped, copied into `to`; the names it copied. */
 function copyFiles(from: string, to: string): string[] {
   if (!existsSync(from) || !statSync(from).isDirectory()) return [];
-  mkdirSync(to, { recursive: true });
+  makeDir(to);
   const copied: string[] = [];
   for (const name of readdirSync(from).sort()) {
     if (name.startsWith('.')) continue;
     const path = join(from, name);
     if (!statSync(path).isFile()) continue;
-    copyFileSync(path, join(to, name));
+    copyAt(path, join(to, name));
     copied.push(name);
   }
   return copied;
@@ -127,7 +165,7 @@ try {
   throw err;
 }
 if (dossier.length > DOSSIER_CAP) fail(`the dossier is ${dossier.length} bytes, over the ${DOSSIER_CAP} a dossier may be`);
-writeFileSync(join(out, 'dossier.json'), dossier);
+writeAt(join(out, 'dossier.json'), dossier);
 
 const above = radar.board.filter((r) => r.on_watchlist).length;
 const twin = radar.board.filter((r) => r.tvl_twins.length > 0).length;
