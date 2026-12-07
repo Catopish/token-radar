@@ -42,10 +42,10 @@ implied = TVL × multiple × growth × seasoning
 
 **`multiple` — what the market pays per dollar of TVL.** Take every token-bearing protocol in the
 snapshot, compute market cap / TVL, and take the median within the protocol's category — 101 peers
-across 33 categories. A category with fewer than three peers is too thin to read alone, so its median
-is weighed against the whole market's and held within 2× of it. This is the only figure a protocol
-inherits from others, and the page prints each category's median beside the multiple it actually used,
-so any row's number can be recomputed by hand.
+across the 11 of the snapshot's 53 categories that clear the three-peer bar. A category with fewer than
+three peers is too thin to read alone, so its median is weighed against the whole market's and held
+within 5× of it. This is the only figure a protocol inherits from others, and the page prints each
+category's median beside the multiple it actually used, so any row's number can be recomputed by hand.
 
 The **middle half** of those peers — their lower and upper quartile — sits beside the median, and every
 row carries that band run through its own chain, as `value_low_usd`..`value_high_usd` in `board.json`.
@@ -59,12 +59,12 @@ its TVL while the median lost 8% is ahead, and gets credit for it; one that fell
 rewarded for being large.
 
 **`seasoning` — how much of the record there is to trust.** A listing earns full weight at 365 days and
-never less than 60%. This is a haircut on young listings, not a premium for old ones, because the
-snapshot shows no premium to pay: market cap per dollar of TVL is no higher for older listings (median
-0.19 for those over two years, 0.36 for the one-year cohort, 0.07 for the three token-bearing listings
-under six months), while the oldest rows move *more* week to week than the newest (median |7-day change|
-10.1% for listings over two years against 6.6% under six months). Age is evidence of a live record, so
-it can earn back the haircut; it is not itself a reason to pay more.
+never less than 50%. This is a haircut on young listings, not a premium for old ones, because the
+snapshot shows no premium to pay: market cap per dollar of TVL does not rise with age (median 0.17 for
+listings over two years, 0.36 for the one-to-two-year cohort, 0.07 for the three token-bearing listings
+under six months), and the newest records are the most volatile (median |7-day change| 14.4% under six
+months against 10.1% over two years). Age is evidence of a live record, so it can earn back the
+haircut; it is not itself a reason to pay more.
 
 Two further checks the model makes explicit rather than hiding:
 
