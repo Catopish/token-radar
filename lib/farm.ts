@@ -23,18 +23,21 @@ export interface FarmStep {
 /** What a transaction costs on a chain, by how the chain is built. */
 export interface ChainGas {
   tier: 'mainnet' | 'cent' | 'sub-dollar';
+  per_tx_usd: number;
+  weekly_usd: number;
   per_tx: string;
   weekly: string;
 }
 
 /** The chains with their own entry; every other chain reads as sub-dollar. */
 const CHAIN_GAS: Record<string, ChainGas> = {
-  Ethereum: { tier: 'mainnet', per_tx: 'about $2 to $15 a transaction, more in a busy hour', weekly: 'about $10 of gas a week' },
-  Bitcoin: { tier: 'mainnet', per_tx: 'about $1 to $5 a transaction', weekly: 'about $5 of fees a week' },
-  Solana: { tier: 'cent', per_tx: 'under $0.01 a transaction', weekly: 'under $0.10 of gas a week' },
+  Ethereum: { tier: 'mainnet', per_tx_usd: 8.5, weekly_usd: 10, per_tx: 'about $8.50 a transaction, within a $2 to $15 range', weekly: 'about $10 of gas a week' },
+  Bitcoin: { tier: 'mainnet', per_tx_usd: 3, weekly_usd: 5, per_tx: 'about $3 a transaction, within a $1 to $5 range', weekly: 'about $5 of fees a week' },
+  Solana: { tier: 'cent', per_tx_usd: 0.01, weekly_usd: 0.05, per_tx: 'about $0.01 a transaction', weekly: 'about $0.05 of gas a week' },
+  Base: { tier: 'sub-dollar', per_tx_usd: 0.25, weekly_usd: 0.25, per_tx: 'about $0.25 a transaction', weekly: 'about $0.25 of gas a week' },
 };
 
-const SUB_DOLLAR: ChainGas = { tier: 'sub-dollar', per_tx: 'under $0.50 a transaction', weekly: 'about $1 of gas a week' };
+const SUB_DOLLAR: ChainGas = { tier: 'sub-dollar', per_tx_usd: 0.25, weekly_usd: 0.25, per_tx: 'about $0.25 a transaction', weekly: 'about $0.25 of gas a week' };
 
 /** What a transaction and a week of them cost on `chain`. */
 export function chainGas(chain: string): ChainGas {
@@ -47,6 +50,72 @@ export function capitalFor(tvlUsd: number): number {
   if (tvlUsd >= 1_000_000_000) return 250;
   if (tvlUsd >= 100_000_000) return 100;
   return 50;
+}
+
+/** The stated drop: 5% of implied value split across 2,500 farming wallets, so one wallet's share is 0.002%. */
+export const DROP_SHARE = 0.05;
+export const FARM_WALLETS = 2_500;
+
+/** The capital tied up in a position is charged at 5% a year, pro rata over the hold. */
+export const CAPITAL_APY = 0.05;
+
+/** A farm verdict: the stated assumptions, their arithmetic, and the label a reader can act on. */
+export interface FarmEconomics {
+  drop_share: number;
+  wallets: number;
+  drop_usd: number;
+  chain: string;
+  gas_per_tx_usd: number;
+  gas_weekly_usd: number;
+  gas_usd: number;
+  capital_cost_usd: number;
+  position_usd: number;
+  hold_days: number;
+  hours: number;
+  net_usd: number;
+  net_per_hour_usd: number;
+  verdict: 'farm now' | 'marginal' | 'skip';
+}
+
+/** A plan plus the implied value it is judged against. */
+export interface FarmEconomicsInput extends FarmInput {
+  implied_value_usd: number;
+}
+
+/**
+ * One farm's arithmetic: expected drop from the implied value and the stated share, less gas over the
+ * hold and the cost of the capital tied up, divided by hands-on hours. Verdicts: $100/h or more is
+ * farm now, $10/h or more is marginal, everything else is skip.
+ */
+export function farmEconomics(p: FarmEconomicsInput): FarmEconomics {
+  const position = capitalFor(p.tvl_usd);
+  const hold = holdDaysFor(p.age_days);
+  const weeks = Math.ceil(hold / 7);
+  const chain = p.chains[0] ?? 'Ethereum';
+  const gasRate = chainGas(chain);
+  const drop = (p.implied_value_usd * DROP_SHARE) / FARM_WALLETS;
+  const gas = 4 * gasRate.per_tx_usd + weeks * gasRate.weekly_usd;
+  const capitalCost = position * CAPITAL_APY * (hold / 365);
+  const hours = 0.75 + weeks * 0.25 + 0.25;
+  const net = drop - gas - capitalCost;
+  const perHour = net / hours;
+  const verdict = net <= 0 || perHour < 10 ? 'skip' : perHour >= 100 ? 'farm now' : 'marginal';
+  return {
+    drop_share: DROP_SHARE,
+    wallets: FARM_WALLETS,
+    drop_usd: drop,
+    chain,
+    gas_per_tx_usd: gasRate.per_tx_usd,
+    gas_weekly_usd: gasRate.weekly_usd,
+    gas_usd: gas,
+    capital_cost_usd: capitalCost,
+    position_usd: position,
+    hold_days: hold,
+    hours,
+    net_usd: net,
+    net_per_hour_usd: perHour,
+    verdict,
+  };
 }
 
 /** The days a position is held: a young listing is carried past its first anniversary, anything else a quarter. */

@@ -1,7 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listedAt, many, protocol, snapshot } from './fixtures.ts';
-import { ageDays, buildBoard, buildRadar, calibrate, growthMultiplier, impliedValue, isRankable, seasoningMultiplier, tokenStatus } from '../lib/model.ts';
+import {
+  ALL_ODDS,
+  ALL_TERMS,
+  MODEL,
+  NO_TERMS,
+  ageDays,
+  buildBoard,
+  buildRadar,
+  calibrate,
+  growthMultiplier,
+  impliedValue,
+  isRankable,
+  seasoningMultiplier,
+  tokenStatus,
+  validateModel,
+} from '../lib/model.ts';
 
 const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 const cut4 = (n: number) => Math.abs(n * 1e4 - Math.round(n * 1e4)) < 1e-6;
@@ -43,49 +58,47 @@ test('ageDays: whole days between the snapshot date and the listing, null withou
   assert.equal(ageDays('2026-11-14', 'not a date'), null);
 });
 
-test('calibrate: a category with three or more token-bearing peers reads its own median multiple, others the global one', () => {
+test('calibrate: the flat multiple is the median peer ratio and the fallback when there are no peers', () => {
   const snap = snapshot([
-    protocol('dex-1', { category: 'Dexs', tvl_usd: 100, mcap_usd: 40, symbol: 'D1' }),
-    protocol('dex-2', { category: 'Dexs', tvl_usd: 100, mcap_usd: 30, symbol: 'D2' }),
-    protocol('dex-3', { category: 'Dexs', tvl_usd: 100, mcap_usd: 500, symbol: 'D3' }),
-    protocol('lend-1', { category: 'Lending', tvl_usd: 100, mcap_usd: 10, symbol: 'L1' }),
-    protocol('dex-new', { category: 'Dexs' }),
-    protocol('curator-new', { category: 'Risk Curators' }),
+    protocol('a', { tvl_usd: 100, mcap_usd: 10, symbol: 'A' }),
+    protocol('b', { tvl_usd: 100, mcap_usd: 20, symbol: 'B' }),
+    protocol('c', { tvl_usd: 100, mcap_usd: 60, symbol: 'C' }),
+    protocol('new', { tvl_usd: 100 }),
   ]);
   const cal = calibrate(snap);
-  near(cal.categoryOf('Dexs').median, 0.4);
-  near(cal.multipleFor('Dexs'), 0.375);
-  near(cal.global_multiple, 0.35);
-  near(cal.multipleFor('Lending'), cal.global_multiple);
-  near(cal.multipleFor('Risk Curators'), cal.global_multiple);
-  near(cal.multipleFor(null), cal.global_multiple);
-  assert.equal(cal.peer_count, 4);
-});
-
-test('calibrate: bridges, staking wrappers and exchanges are no peers; a category median is held to five times the global one either way, and with three peers it sits halfway to it', () => {
-  const snap = snapshot([
-    protocol('bridge-1', { category: 'Bridge', tvl_usd: 100, mcap_usd: 1, symbol: 'B1' }),
-    protocol('lst-1', { category: 'Liquid Staking', tvl_usd: 100, mcap_usd: 1, symbol: 'L1' }),
-    protocol('cex-1', { category: 'CEX', tvl_usd: 100, mcap_usd: 1, symbol: 'C1' }),
-    ...many(5, (i) => protocol(`lend-${i}`, { category: 'Lending', tvl_usd: 100, mcap_usd: 20, symbol: 'P' })),
-    ...many(3, (i) => protocol(`wild-${i}`, { category: 'Wild', tvl_usd: 100, mcap_usd: 5000, symbol: 'W' })),
-    ...many(3, (i) => protocol(`cheap-${i}`, { category: 'Cheap', tvl_usd: 1_000_000, mcap_usd: 100, symbol: 'C' })),
-  ]);
-  const cal = calibrate(snap);
-  assert.equal(cal.peer_count, 11);
+  assert.equal(cal.peer_count, 3);
   near(cal.global_multiple, 0.2);
-  near(cal.multipleFor('Lending'), 0.2);
-  near(cal.categoryOf('Wild').median, 50);
-  near(cal.multipleFor('Wild'), 0.6);
-  near(cal.categoryOf('Cheap').median, 0.0001);
-  near(cal.multipleFor('Cheap'), 0.12);
-});
-
-test('calibrate: a protocol with no TVL or no market cap is no peer, and with no peers the multiple is a stated fallback', () => {
   const zero = calibrate(snapshot([protocol('a', { tvl_usd: 0, mcap_usd: 10, symbol: 'A' }), protocol('b')]));
   assert.equal(zero.peer_count, 0);
   assert.equal(zero.global_multiple, zero.fallback_multiple);
-  assert.equal(zero.multipleFor('Dexs'), zero.fallback_multiple);
+  assert.equal(zero.size_curve.peers, 0);
+});
+
+test('calibrate: category is a shrunk adjustment on the size curve, and an unread category is 1', () => {
+  const rows = [
+    ...many(20, (i) => protocol(`dex-${i}`, { category: 'Dexs', tvl_usd: 10_000_000 * (1 + i), mcap_usd: 2 * (10_000_000 * (1 + i)), symbol: `D${i}` })),
+    ...many(20, (i) => protocol(`lend-${i}`, { category: 'Lending', tvl_usd: 10_000_000 * (1 + i), mcap_usd: 0.5 * (10_000_000 * (1 + i)), symbol: `L${i}` })),
+    protocol('new-thin', { category: 'Risk Curators', tvl_usd: 50_000_000 }),
+  ];
+  const cal = calibrate(snapshot(rows));
+  assert.ok(cal.categoryOf('Dexs').factor > 1.4, `Dexs factor ${cal.categoryOf('Dexs').factor}`);
+  assert.ok(cal.categoryOf('Lending').factor < 0.7, `Lending factor ${cal.categoryOf('Lending').factor}`);
+  assert.equal(cal.categoryOf('Risk Curators').factor, 1);
+  assert.equal(cal.categoryOf(null).factor, 1);
+  assert.ok(cal.categoryOf('Dexs').peers === 20);
+  assert.ok(cal.size_curve.slope > 0.5 && cal.size_curve.slope < 1.5, `slope ${cal.size_curve.slope}`);
+});
+
+test('calibrate: a protocol with no TVL or no market cap is no peer, and a zero or negative cap never reaches the band', () => {
+  const snap = snapshot([
+    ...many(5, (i) => protocol(`p-${i}`, { category: 'Dexs', tvl_usd: 100, mcap_usd: 20 + i, symbol: `P${i}` })),
+    protocol('zero', { category: 'Dexs', tvl_usd: 100, mcap_usd: 0, symbol: 'Z' }),
+    protocol('negative', { category: 'Dexs', tvl_usd: 100, mcap_usd: -1, symbol: 'N' }),
+  ]);
+  const cal = calibrate(snap);
+  assert.equal(cal.categoryOf('Dexs').peers, 5);
+  assert.ok(cal.band.low > 0, `band low ${cal.band.low}`);
+  assert.ok(cal.peer_sample.every((p) => p.mcap_usd > 0));
 });
 
 test('calibrate: the market baseline is the median seven-day change of every protocol that reports one', () => {
@@ -118,12 +131,6 @@ test('seasoningMultiplier: a listing earns full weight over its first year and h
   near(seasoningMultiplier(4000, cal), 1);
 });
 
-test('seasoningMultiplier: an unknown age reads as the typical pre-token age', () => {
-  const cal = calibrate(snapshot([protocol('a', { listed_at: listedAt(100) }), protocol('b', { listed_at: listedAt(200) })]));
-  assert.equal(cal.typical_age_days, 150);
-  near(seasoningMultiplier(null, cal), 0.7055);
-});
-
 test('calibrate: the cohort table counts, per 270 days of listing age, how many protocols record no token', () => {
   const rows = [
     ...many(100, (i) => protocol(`c0-${i}`, { symbol: i < 40 ? 'T' : null, listed_at: listedAt(100 + (i % 50)) })),
@@ -144,40 +151,54 @@ test('calibrate: the cohort table counts, per 270 days of listing age, how many 
   assert.equal(cal.cohort_days, 270);
 });
 
-test('impliedValue: the numbers on the row recompute the value exactly, each multiplier cut to four decimals', () => {
-  const cal = calibrate(snapshot([protocol('a', { change_7d: -8 })]));
+test('impliedValue: value-if-launched recomputes from the row inputs, and the odds then set the printed value', () => {
+  const peers = many(30, (i) => protocol(`peer-${i}`, { tvl_usd: 10_000_000 * (1 + i), mcap_usd: 5_000_000 * (1 + i), symbol: `P${i}`, change_7d: i - 10, listed_at: listedAt(500 + i) }));
+  const cal = calibrate(snapshot(peers));
   const row = protocol('x', { tvl_usd: 123_456_789, change_7d: 3.4567, listed_at: listedAt(500), category: 'Dexs' });
-  const v = impliedValue(row, '2026-11-14', cal);
-  for (const key of ['peer_multiple', 'growth_multiplier', 'seasoning'] as const) assert.ok(cut4(v[key]), `${key} ${v[key]}`);
-  assert.equal(v.token_value_usd, Math.round(Math.round(row.tvl_usd * v.peer_multiple) * v.growth_multiplier));
-  assert.equal(v.implied_value_usd, Math.round(v.token_value_usd * v.seasoning));
-  near(v.growth_pct, 11.4567);
-  const dust = impliedValue(protocol('dust', { tvl_usd: 1, listed_at: listedAt(500) }), '2026-11-14', cal);
-  assert.equal(dust.implied_value_usd, 1);
+  const v = impliedValue(row, '2026-11-14', cal, MODEL, ALL_TERMS, ALL_ODDS);
+  for (const key of ['peer_multiple', 'category_factor', 'growth_multiplier', 'seasoning', 'issuance_odds'] as const) assert.ok(cut4(v[key]), `${key} ${v[key]}`);
+  const half = (n: number) => Math.floor(n + 0.5);
+  assert.equal(v.value_if_launched_usd, half(half(row.tvl_usd * v.peer_multiple) * v.growth_multiplier * v.seasoning * v.category_factor));
+  assert.equal(v.implied_value_usd, Math.max(1, half(v.value_if_launched_usd * v.issuance_odds)));
+  assert.ok(v.value_low_usd >= 1 && v.value_low_usd <= v.implied_value_usd && v.value_high_usd >= v.implied_value_usd);
+  near(v.growth_pct, Math.round((3.4567 - cal.market_change_7d) * 1e4) / 1e4);
 });
 
-test('buildBoard: covers every watchlist slug, even one outside the rankable rule, and adds the rankable rest', () => {
+test('impliedValue: a dust row still prints a positive dollar band, never a $0 lower bound', () => {
+  const cal = calibrate(snapshot(many(10, (i) => protocol(`d-${i}`, { tvl_usd: 10_000_000 * (1 + i), mcap_usd: 2_000_000 * (1 + i), symbol: `D${i}` }))));
+  const v = impliedValue(protocol('dust', { tvl_usd: 0.000001 }), '2026-11-14', cal);
+  assert.ok(v.value_low_usd >= 1, `dollar low ${v.value_low_usd}`);
+  assert.ok(v.value_high_usd >= v.value_low_usd);
+});
+
+test('buildBoard: covers every watchlist slug and ranks 1..N by implied value, ties by slug', () => {
   const snap = snapshot(
     [
-      protocol('on-list', { tvl_usd: 90_000_000 }),
-      protocol('off-list-small', { category: 'Dexs', tvl_usd: 10_000_000 }),
-      protocol('on-list-bridge', { category: 'Bridge', tvl_usd: 70_000_000 }),
-      protocol('has-token', { symbol: 'T', tvl_usd: 999_000_000 }),
+      protocol('small', { tvl_usd: 10_000_000, listed_at: listedAt(100) }),
+      protocol('big', { tvl_usd: 800_000_000, listed_at: listedAt(100) }),
+      protocol('bbb-tie', { tvl_usd: 40_000_000, listed_at: listedAt(100) }),
+      protocol('aaa-tie', { tvl_usd: 40_000_000, listed_at: listedAt(100) }),
+      protocol('on-list-bridge', { category: 'Bridge', tvl_usd: 70_000_000, listed_at: listedAt(100) }),
+      protocol('live', { symbol: 'T', tvl_usd: 900_000_000 }),
       protocol('versioned', { name: 'Thing V2', tvl_usd: 999_000_000 }),
     ],
-    { watchlist: ['on-list', 'on-list-bridge'] },
+    { watchlist: ['small', 'on-list-bridge'] },
   );
-  const board = buildBoard(snap);
-  assert.deepEqual(board.map((r) => r.slug).sort(), ['off-list-small', 'on-list', 'on-list-bridge']);
-  assert.ok(board.every((r) => r.token_status === 'pre-token'));
-  assert.deepEqual(board.filter((r) => r.on_watchlist).map((r) => r.slug).sort(), ['on-list', 'on-list-bridge']);
+  const board = buildBoard(snap, MODEL, NO_TERMS, ALL_ODDS);
+  assert.deepEqual(board.map((r) => r.slug), ['big', 'on-list-bridge', 'aaa-tie', 'bbb-tie', 'small']);
+  assert.deepEqual(board.map((r) => r.rank), [1, 2, 3, 4, 5]);
+  assert.equal(board[2]!.implied_value_usd, board[3]!.implied_value_usd);
+  for (let i = 1; i < board.length; i++) assert.ok(board[i]!.implied_value_usd <= board[i - 1]!.implied_value_usd);
+  assert.ok(board.every((r) => Number.isSafeInteger(r.implied_value_usd) && r.implied_value_usd > 0 && r.implied_value_usd <= 1e14));
+  assert.deepEqual(board.filter((r) => r.on_watchlist).map((r) => r.slug).sort(), ['on-list-bridge', 'small']);
 });
 
-test('buildRadar: the live set holds the protocols whose token trades and the set-aside set says why each was left out', () => {
+test('buildRadar: live rows sort by cap and set-aside rows say why each was left out', () => {
   const snap = snapshot([
     protocol('live-small', { symbol: 'S', mcap_usd: 10, tvl_usd: 5 }),
     protocol('live-big', { symbol: 'B', mcap_usd: 500, tvl_usd: 5 }),
     protocol('live-nomcap', { symbol: 'N', mcap_usd: null, tvl_usd: 5 }),
+    protocol('live-zero', { symbol: 'Z', mcap_usd: 0, tvl_usd: 5 }),
     protocol('versioned', { name: 'Thing V2' }),
     protocol('lst', { category: 'Liquid Staking' }),
     protocol('exchange', { category: 'CEX' }),
@@ -185,10 +206,8 @@ test('buildRadar: the live set holds the protocols whose token trades and the se
     protocol('plain'),
   ]);
   const { live, setAside } = buildRadar(snap);
-  assert.deepEqual(
-    live.map((r) => r.slug),
-    ['live-big', 'live-small', 'live-nomcap'],
-  );
+  assert.deepEqual(live.map((r) => r.slug), ['live-big', 'live-small', 'live-nomcap', 'live-zero']);
+  assert.equal(live.find((r) => r.slug === 'live-zero')!.mcap_usd, null);
   assert.deepEqual(
     setAside.map((r) => [r.slug, r.reason]).sort(),
     [
@@ -200,30 +219,7 @@ test('buildRadar: the live set holds the protocols whose token trades and the se
   );
 });
 
-test('buildBoard: ranks run 1..N by implied value and ties break by slug', () => {
-  const snap = snapshot([
-    protocol('small', { tvl_usd: 10_000_000, listed_at: listedAt(100) }),
-    protocol('big', { tvl_usd: 800_000_000, listed_at: listedAt(100) }),
-    protocol('bbb-tie', { tvl_usd: 40_000_000, listed_at: listedAt(100) }),
-    protocol('aaa-tie', { tvl_usd: 40_000_000, listed_at: listedAt(100) }),
-    protocol('live', { symbol: 'T', tvl_usd: 900_000_000 }),
-  ]);
-  const board = buildBoard(snap);
-  assert.deepEqual(
-    board.map((r) => r.slug),
-    ['big', 'aaa-tie', 'bbb-tie', 'small'],
-  );
-  assert.deepEqual(
-    board.map((r) => r.rank),
-    [1, 2, 3, 4],
-  );
-  for (let i = 1; i < board.length; i++) assert.ok(board[i]!.implied_value_usd <= board[i - 1]!.implied_value_usd);
-  // Two records with the same evidence share one value: ranks 2 and 3 go to them by slug, with no forced difference.
-  assert.equal(board[1]!.implied_value_usd, board[2]!.implied_value_usd);
-  assert.ok(board.every((r) => Number.isSafeInteger(r.implied_value_usd) && r.implied_value_usd > 0 && r.implied_value_usd <= 1e14));
-});
-
-test('buildBoard: every row carries the snapshot fields, the model inputs and a farm plan of 3 to 12 steps of 20 to 600 characters', () => {
+test('buildBoard: every row carries the snapshot fields, the odds inputs and a finished farm plan', () => {
   const snap = snapshot([protocol('a', { chains: ['Solana', 'Eclipse'], category: 'Dexs', listed_at: listedAt(300) })], { watchlist: ['a'] });
   const [row] = buildBoard(snap);
   assert.ok(row);
@@ -232,42 +228,36 @@ test('buildBoard: every row carries the snapshot fields, the model inputs and a 
   assert.equal(row.category, 'Dexs');
   assert.equal(row.age_days, 300);
   assert.deepEqual(row.tvl_twins, []);
-  assert.ok(row.farm_steps.length >= 3 && row.farm_steps.length <= 12, `${row.farm_steps.length} steps`);
+  assert.ok(row.model.issuance_odds > 0 && row.model.issuance_odds < 1);
+  assert.ok(row.odds_applied.includes('age'));
+  assert.ok(row.farm_steps.length >= 3 && row.farm_steps.length <= 12);
   for (const step of row.farm_steps) {
     assert.ok(step.trim().length >= 20 && step.length <= 600, `${step.length}: ${step}`);
     assert.match(step, /Cost: .+\. Time: .+\.$/);
+    assert.doesNotMatch(step, /NaN|undefined/);
   }
-  const m = row.model;
-  assert.equal(m.token_value_usd, Math.round(Math.round(row.tvl_usd * m.peer_multiple) * m.growth_multiplier));
-  assert.equal(row.implied_value_usd, Math.max(1, Math.round(m.token_value_usd * m.seasoning)));
-  near(m.seasoning, 0.911);
 });
 
-test('buildBoard: two pre-token records whose TVL matches to a tenth of a per cent are flagged as TVL twins, and a token-bearing record never is', () => {
-  const snap = snapshot([
-    protocol('twin-a', { tvl_usd: 100_000_000, listed_at: listedAt(400) }),
-    protocol('twin-b', { tvl_usd: 100_080_000, listed_at: listedAt(400) }),
-    protocol('apart', { tvl_usd: 100_200_000, listed_at: listedAt(400) }),
-    protocol('live-twin', { tvl_usd: 100_060_000, symbol: 'T' }),
-  ]);
-  const board = buildBoard(snap);
-  assert.deepEqual(
-    Object.fromEntries(board.map((r) => [r.slug, r.tvl_twins])),
-    { 'twin-a': ['twin-b'], apart: [], 'twin-b': ['twin-a'] },
+test('buildBoard: two pre-token records whose TVL matches to a tenth of a per cent are flagged as twins', () => {
+  const board = buildBoard(
+    snapshot([
+      protocol('twin-a', { tvl_usd: 100_000_000, listed_at: listedAt(400) }),
+      protocol('twin-b', { tvl_usd: 100_080_000, listed_at: listedAt(400) }),
+      protocol('apart', { tvl_usd: 100_200_000, listed_at: listedAt(400) }),
+      protocol('live-twin', { tvl_usd: 100_060_000, symbol: 'T' }),
+    ]),
+    MODEL,
+    NO_TERMS,
+    ALL_ODDS,
   );
+  assert.deepEqual(Object.fromEntries(board.map((r) => [r.slug, r.tvl_twins])), {
+    'twin-a': ['twin-b'],
+    apart: [],
+    'twin-b': ['twin-a'],
+  });
 });
 
-test('buildBoard: every farm step is finished text: no NaN and no undefined reaches a row', () => {
-  const snap = snapshot([
-    ...many(30, (i) => protocol(`a-${i}`, { tvl_usd: 60_000_000 + i * 900_000, listed_at: listedAt(20 + i * 40) })),
-    protocol('no-date', { listed_at: null, tvl_usd: 9_000_000 }),
-  ]);
-  for (const row of buildBoard(snap)) {
-    for (const step of row.farm_steps) assert.doesNotMatch(step, /NaN|undefined/, `${row.slug}: ${step}`);
-  }
-});
-
-test('buildBoard: the same protocols in another order give the same board', () => {
+test('buildBoard: the same protocols in another order give the same board and every shown number is cut to four decimals', () => {
   const rows = many(60, (i) =>
     protocol(`p-${i}`, {
       tvl_usd: (i * 7_654_321) % 900_000_000,
@@ -278,119 +268,40 @@ test('buildBoard: the same protocols in another order give the same board', () =
       mcap_usd: i % 5 === 0 ? 50_000_000 + i : null,
     }),
   );
-  const forward = buildBoard(snapshot(rows, { watchlist: ['p-1', 'p-2'] }));
-  const backward = buildBoard(snapshot([...rows].reverse(), { watchlist: ['p-2', 'p-1'] }));
+  const forward = buildBoard(snapshot(rows, { watchlist: ['p-1', 'p-2'] }), MODEL, ALL_TERMS, ALL_ODDS);
+  const backward = buildBoard(snapshot([...rows].reverse(), { watchlist: ['p-2', 'p-1'] }), MODEL, ALL_TERMS, ALL_ODDS);
   assert.equal(JSON.stringify(forward), JSON.stringify(backward));
-});
-
-test('buildBoard: every number on the row is round or cut to four decimals, so the page and the file agree', () => {
-  const rows = many(30, (i) =>
-    protocol(`q-${i}`, {
-      tvl_usd: 5_000_000 + i * 3_333_333,
-      change_7d: (i * 7.31) % 40 - 12,
-      listed_at: listedAt(i * 23),
-      category: ['Dexs', 'Lending', 'RWA'][i % 3] ?? null,
-      symbol: i % 4 === 0 ? 'T' : null,
-      mcap_usd: i % 4 === 0 ? 1_000_000 + i * 999_999 : null,
-    }),
-  );
-  for (const row of buildBoard(snapshot(rows))) {
-    assert.equal(JSON.parse(JSON.stringify(row)).implied_value_usd, row.implied_value_usd);
-    for (const key of ['peer_multiple', 'peer_median', 'growth_multiplier', 'seasoning'] as const) {
+  for (const row of forward) {
+    for (const key of ['peer_multiple', 'peer_median', 'category_factor', 'growth_multiplier', 'seasoning', 'issuance_odds'] as const) {
       assert.ok(cut4(row.model[key]), `${row.slug} ${key} ${row.model[key]}`);
     }
   }
 });
 
-test('calibrate: a record reporting no market cap is not a peer, and its row shows none', () => {
-  const snap = snapshot([
-    ...many(5, (i) => protocol(`p-${i}`, { category: 'Dexs', tvl_usd: 100, mcap_usd: 20 + i, symbol: `P${i}` })),
-    protocol('zero', { category: 'Dexs', tvl_usd: 100, mcap_usd: 0, symbol: 'Z' }),
-    protocol('negative', { category: 'Dexs', tvl_usd: 100, mcap_usd: -1, symbol: 'N' }),
-  ]);
-  const cal = calibrate(snap);
-  // A 0x and a -0.01x multiple would be in the peer set if the records were taken at face value.
-  assert.equal(cal.categoryOf('Dexs').peers, 5);
-  assert.ok(cal.categoryOf('Dexs').low > 0, `a missing cap reached the band: ${cal.categoryOf('Dexs').low}`);
-  const radar = buildRadar(snap);
-  const zero = radar.live.find((r) => r.slug === 'zero')!;
-  const negative = radar.live.find((r) => r.slug === 'negative')!;
-  assert.equal(zero.mcap_usd, null);
-  assert.equal(negative.mcap_usd, null);
-  assert.equal(radar.live.find((r) => r.slug === 'p-0')!.mcap_usd, 20);
-});
-
-test("calibrate: every peer group carries the middle half of its multiples, and a thin category reads the market's", () => {
-  const ratios = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
-  const snap = snapshot([
-    ...ratios.map((r, i) => protocol(`d-${i}`, { category: 'Dexs', tvl_usd: 100, mcap_usd: 100 * r, symbol: `D${i}` })),
-    protocol('lend', { category: 'Lending', tvl_usd: 100, mcap_usd: 10, symbol: 'L1' }),
-    protocol('new', { category: 'Lending' }),
-  ]);
-  const cal = calibrate(snap);
-  const dexs = cal.categoryOf('Dexs');
-  near(dexs.low, 0.25);
-  near(dexs.high, 0.65);
-  assert.ok(dexs.low <= dexs.multiple && dexs.multiple <= dexs.high);
-  assert.ok(cut4(dexs.low) && cut4(dexs.high));
-  // One peer is too few to read alone: Lending is read at the market's row, band and all.
-  assert.equal(cal.categoryOf('Lending'), cal.categoryOf(null));
-  const market = cal.categoryOf(null);
-  near(market.low, 0.15);
-  near(market.high, 0.65);
-  assert.ok(cut4(market.low) && cut4(market.high));
-});
-
-test('calibrate: the band is the peers\' own spread, even where the market pulls the multiple out of it', () => {
-  const snap = snapshot([
-    protocol('t-1', { category: 'Thin', tvl_usd: 100, mcap_usd: 10, symbol: 'T1' }),
-    protocol('t-2', { category: 'Thin', tvl_usd: 100, mcap_usd: 11, symbol: 'T2' }),
-    protocol('t-3', { category: 'Thin', tvl_usd: 100, mcap_usd: 12, symbol: 'T3' }),
-    ...many(12, (i) => protocol(`b-${i}`, { category: 'Dexs', tvl_usd: 1_000, mcap_usd: 400 + i, symbol: `B${i}` })),
-  ]);
-  const cal = calibrate(snap);
-  const thin = cal.categoryOf('Thin');
-  // The three peers trade at 0.10x, 0.11x and 0.12x, so that is the band: it is not widened to hold the reading.
-  near(thin.low, 0.1);
-  near(thin.high, 0.12);
-  assert.ok(thin.multiple > thin.high, `${thin.multiple} should sit above ${thin.high}`);
-});
-
-test('impliedValue: a row carries the value at both ends of its peer band, through the same chain, in whole dollars', () => {
-  const snap = snapshot([
-    ...many(6, (i) => protocol(`peer-${i}`, { category: 'Dexs', tvl_usd: 100_000_000, mcap_usd: 10_000_000 + i * 20_000_000, symbol: `P${i}` })),
-    protocol('new', { category: 'Dexs', tvl_usd: 44_000_000, change_7d: 9, listed_at: listedAt(120) }),
-  ]);
-  const cal = calibrate(snap);
-  const p = snap.protocols[6]!;
-  const v = impliedValue(p, snap.as_of, cal);
-  const cat = cal.categoryOf('Dexs');
-  const half = (n: number) => Math.floor(n + 0.5);
-  const at = (multiple: number) => half(half(half(p.tvl_usd * multiple) * v.growth_multiplier) * v.seasoning);
-  assert.equal(v.peer_low, cat.low);
-  assert.equal(v.peer_high, cat.high);
-  assert.equal(v.value_low_usd, at(cat.low));
-  assert.equal(v.value_high_usd, at(cat.high));
-  assert.ok(v.value_low_usd <= v.value_high_usd);
-  for (const n of [v.value_low_usd, v.value_high_usd]) assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= 1e14);
-});
-
-test('buildBoard: every row carries its band, and with no peers to range against the two ends meet', () => {
-  const banded = buildBoard(
-    snapshot([
-      ...many(6, (i) => protocol(`peer-${i}`, { category: 'Dexs', tvl_usd: 100_000_000, mcap_usd: 10_000_000 + i * 20_000_000, symbol: `P${i}` })),
-      ...many(30, (i) => protocol(`q-${i}`, { category: 'Dexs', tvl_usd: 5_000_000 + i * 1_000_000 })),
-    ]),
+test('validateModel: the size curve is tested against the flat multiple, and the odds are scored on their own log loss', () => {
+  const peers = many(100, (i) => {
+    const tvl = 10_000_000 * (1 + (i % 12)) ** 1.4;
+    return protocol(`peer-${i}`, {
+      tvl_usd: tvl,
+      mcap_usd: Math.round(20_000 * tvl ** 0.55 * (i % 7 === 0 ? 0.75 : i % 5 === 0 ? 1.3 : 1)),
+      symbol: `P${i}`,
+      change_7d: -2 + (i % 9),
+      listed_at: listedAt(600 + (i % 40) * 10),
+      category: ['Dexs', 'Lending', 'RWA'][i % 3] ?? null,
+    });
+  });
+  const pre = many(100, (i) =>
+    protocol(`pre-${i}`, { tvl_usd: 8_000_000 + i * 90_000, change_7d: -18 + (i % 13), listed_at: listedAt(10 + (i % 12) * 20), category: ['Dexs', 'Lending', 'RWA'][i % 3] ?? null }),
   );
-  for (const row of banded) {
-    assert.ok(row.value_low_usd >= 0 && row.value_low_usd <= row.value_high_usd, `${row.slug} ${row.value_low_usd} ${row.value_high_usd}`);
-    assert.ok(row.value_high_usd <= 1e14);
-    assert.ok(cut4(row.model.peer_low) && cut4(row.model.peer_high));
-  }
-  const lonely = buildBoard(snapshot(many(30, (i) => protocol(`s-${i}`, { tvl_usd: 60_000_000 + i * 1_000_000 }))));
-  for (const row of lonely) {
-    assert.equal(row.model.peer_count, 0);
-    assert.equal(row.value_low_usd, row.implied_value_usd);
-    assert.equal(row.value_high_usd, row.implied_value_usd);
-  }
+  const v = validateModel(snapshot([...peers, ...pre]));
+  assert.equal(v.peers, 100);
+  assert.deepEqual(v.value_tests.map((t) => t.term), ['size', 'category', 'growth', 'seasoning']);
+  const size = v.value_tests[0]!;
+  assert.equal(size.status, 'kept');
+  assert.ok(size.candidate < size.baseline, `${size.candidate} !< ${size.baseline}`);
+  assert.ok(v.accepted_value.includes('size'));
+  assert.deepEqual(v.odds.tests.map((t) => t.term), ['age', 'age + growth']);
+  assert.ok(v.odds.accepted.includes('age'));
+  assert.ok(v.odds.final_logloss < v.odds.baseline_logloss);
+  assert.ok(v.miss_factor > 1 && v.coverage >= 0 && v.coverage <= 1);
 });

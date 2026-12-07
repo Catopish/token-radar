@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listedAt, many, protocol, snapshot } from './fixtures.ts';
 import { buildBoard, buildRadar } from '../lib/model.ts';
-import { boardIssue, dataScript, boardFile } from '../lib/output.ts';
+import { boardIssue, dataScript, boardFile, accountingOf, boardFingerprint } from '../lib/output.ts';
 import type { BoardRow } from '../lib/model.ts';
 
 // A board big enough for the gate: 40 watchlist protocols, 80 below the floor, every shape of record.
@@ -59,6 +59,9 @@ test('boardIssue: a band that is not two whole dollars, or runs backwards, is re
   const broken = copy(board);
   broken[0]!.value_high_usd = -1;
   assert.match(boardIssue(broken, snap) ?? '', /band of/);
+  const free = copy(board);
+  free[0]!.value_low_usd = 0;
+  assert.match(boardIssue(free, snap) ?? '', /positive/);
 });
 
 test('boardIssue: every row needs a positive whole value the gate can read, and a slug the snapshot lists', () => {
@@ -117,6 +120,39 @@ test('boardFile: carries the model version, the snapshot it read and the rows, r
   assert.ok(file.floor_usd > 0);
 });
 
+test('accountingOf: ranked, token-bearing and set-aside add up to every record, with the reasons counted', () => {
+  const snap = snapshot([
+    protocol('rank-a'),
+    protocol('rank-b'),
+    protocol('live-a', { symbol: 'A' }),
+    protocol('cex-a', { symbol: 'C', category: 'CEX' }),
+    protocol('versioned', { name: 'Thing V2' }),
+    protocol('lst', { category: 'Liquid Staking' }),
+  ]);
+  const a = accountingOf(snap);
+  assert.deepEqual(a, {
+    total: 6,
+    ranked: 2,
+    live_token: 2,
+    live_shown: 1,
+    exchange_live: 1,
+    set_aside: 2,
+    reasons: { exchange: 0, derived: 1, versioned: 1, wrapped: 0 },
+  });
+  assert.equal(a.ranked + a.live_token + a.set_aside, a.total);
+});
+
+test('boardFingerprint: the board-file check is stable, and changes when a ranked value changes', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  const first = boardFingerprint(board);
+  assert.match(first, /^[0-9a-f]{64}$/);
+  assert.equal(boardFingerprint(copy(board)), first);
+  const changed = copy(board);
+  changed[0]!.implied_value_usd += 1;
+  assert.notEqual(boardFingerprint(changed), first);
+});
+
 test('dataScript: one assignment the page can read, holding the board, the live set, the set-aside set and the model', () => {
   const snap = bigSnapshot();
   const radar = buildRadar(snap);
@@ -134,4 +170,9 @@ test('dataScript: one assignment the page can read, holding the board, the live 
   assert.equal(payload.snapshot.protocol_count, snap.protocols.length);
   assert.equal(payload.snapshot.watchlist_count, snap.watchlist.length);
   assert.ok(!script.includes('undefined'), 'no undefined reaches the page');
+  assert.equal(payload.validation.miss_factor, radar.validation.miss_factor);
+  assert.deepEqual(payload.terms, radar.terms);
+  assert.equal(payload.board_check.sha256, boardFingerprint(radar.board));
+  assert.equal(payload.accounting.total, snap.protocols.length);
+  assert.equal(payload.accounting.ranked + payload.accounting.live_token + payload.accounting.set_aside, payload.accounting.total);
 });

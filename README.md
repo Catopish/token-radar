@@ -36,47 +36,54 @@ byte for byte, and a dossier over its cap refuses the run and names what broke i
 
 ## The model
 
-A protocol gets no price of its own. It gets the price the market already pays for its kind, then that
-price is moved by the protocol's own evidence:
+A protocol gets no price of its own. It gets the price the market already pays for its size, moved by
+the protocol's own record, then discounted by the probability that it launches a token at all:
 
 ```
-implied = TVL × multiple × growth × seasoning
+value_if_launched = TVL × size_curve × growth
+implied           = value_if_launched × launch_odds(age, growth)
 ```
 
-**`multiple` — what the market pays per dollar of TVL.** Take every token-bearing protocol in the
-snapshot, compute market cap / TVL, and take the median within the protocol's category — 92 peers, 67 of
-them in the 10 of the snapshot's 53 categories that clear the three-peer bar. A category with fewer than
-three peers is too thin to read alone, so its median is weighed against the whole market's.
+Every term below was fitted on the snapshot's own priced peers and tested by leave-one-out: each peer
+is read with itself removed, and a term stays only if its median absolute log miss is strictly lower.
+The flat market multiple (0.2293× of TVL, the median of the 92 peers) is the baseline every value term
+had to beat.
 
-The multiple a row is *read at* is not the category median. It is the median pulled back toward the
-market's by three peers' worth of doubt — `(n·median + 3·global) / (n + 3)`, held within 5× of the
-global median first — so a five-peer category sits three-eighths of the way back to the market and a
-fourteen-peer category a sixth. All 10 read multiples differ from their medians; the page prints both
-columns, so a row's number can be recomputed by hand. Exchanges, wrappers and versioned copies are left
-out (they are not a protocol's own token), and a record reporting a market cap of zero or less is a gap
-in the data, not a valuation, so it is not a peer.
+**`size_curve` — a log–log line, not one constant.** `market cap = e^9.113 × TVL^0.394`, fitted on the
+92 priced peers. At $2.75B TVL the curve reads 0.0173×; at $25M it reads 0.2983×. That shape matters
+because the flat multiple splits the difference badly at both ends. It lowered the held-out miss from
+×4.63 to ×3.11 and was kept.
 
-The **middle half** of those peers — their lower and upper quartile, `peer_low`..`peer_high` on the row —
-is the band every row carries in dollars as `value_low_usd`..`value_high_usd`: the peers' own spread run
-through that row's growth and seasoning. It is never widened to hold the reading, which is why it says
-what it says. The whole market's middle half runs 0.05× to 1.04× of TVL, and within a category it runs
-from 5.5× (Basis Trading) to 48× (Privacy): protocols of one kind genuinely span an order of magnitude, so
-the median is a level, not a price. For a category of exactly three peers the quartiles sit on the two
-outer ones, and the band is their whole range. All 198 readings land inside their own band, and every band
-end is whole dollars like the value.
+**`category` — tested as a shrunk shift on the curve, and rejected.** Each category factor is the
+median residual from the curve, pulled toward 1 by three peers' worth of doubt; the page prints both
+the raw median and the factor. Applied on top of the curve it raised the held-out miss from ×3.11 to
+×3.27, so it is not applied to any row. This is deliberate: category median was the old model's main
+term and it loses once size is fitted properly.
 
-**`growth` — how the record is moving against the market.** The 7-day change minus the market's median
-7-day change (−8.2% on this snapshot), at half weight, clamped to −50%..+100%. A protocol that held
-its TVL while the median lost 8% is ahead, and gets credit for it; one that fell twice as far is not
-rewarded for being large.
+**`growth` — how the record moves against the market.** The 7-day change minus the market's median
+(−8.23% on this snapshot), at half weight, clamped to −50%..+100%. It lowered the held-out miss from
+×3.11 to ×2.99 and was kept. A protocol that held TVL while the median lost 8% is ahead and gets credit;
+one that fell twice as far is not rewarded for being large.
 
-**`seasoning` — how much of the record there is to trust.** A listing earns full weight at 365 days and
-never less than 50%. This is a haircut on young listings, not a premium for old ones, because the
-snapshot shows no premium to pay: among the 88 token-bearing records that report both a market cap and a
-listing date, the 63 older than two years trade at a median 0.19× of TVL, the 22 in their second year at
-0.36×, and the 3 under six months at 0.07×. Age is not itself a reason to pay more. The three youngest
-did move furthest over the week (14.4% median |7-day change| against 10.1%), but three records are not a
-pattern, so the haircut rests on the record that is missing, not on that figure.
+**`seasoning` — tested as a separate multiplier, and rejected.** A listing used to earn full weight at
+365 days and never less than 50%, but as a multiplier on top of the curve it raised the held-out miss
+from ×2.99 to ×3.04, so it is off. Age is not discarded: it enters through the launch odds below, where
+it survives its own held-out test.
+
+**Launch odds — the chance the record carries a token.** A separate five-fold held-out logistic fit on
+442 records: `logit(p) = 0.1901 + 0.5782 z(log age) − 0.4771 z(growth)`. Age first lowered held-out log
+loss from 0.6877 to 0.6474; adding growth lowered it to 0.6350; both were kept (Brier 0.220; 55.2% of
+records carry a token). Every row's printed value is its value-if-launched multiplied by that prior, so
+TVL, 7-day growth and listing age all move every row's number.
+
+**The result, stated plainly.** The final value chain misses by ×2.99 on the 92 priced peers, and its
+printed band holds 49% of actual caps. That is worse than ×2: read each value as a rough prior, not a
+price, and read the band as the honest part. The model page prints the kept and rejected terms side by
+side, the flat baseline, the odds log loss and the final miss, so none of this is buried.
+
+The **middle half** of a row's held-out residuals is its band in dollars, `value_low_usd`..
+`value_high_usd`; it is not widened to hold the reading, and every end is a whole dollar. A record
+reporting a market cap of zero or less is a gap in the data, not a valuation, so it is not a peer.
 
 Two further checks the model makes explicit rather than hiding:
 
@@ -88,23 +95,25 @@ Two further checks the model makes explicit rather than hiding:
   it that the list does not name — and tags the under-floor ones. The list bounds the watchlist, not
   what an analyst can see.
 
-`model_version` is `peer-radar-1`. Every intermediate figure — the category's median, the multiple read,
-the peers' middle half, the growth multiple, the seasoning — is written into each row's `model` object
-and shown on the row's page, so the board can be reproduced from the model and the snapshot alone.
+`model_version` is `peer-radar-2`. Every intermediate figure — the size-curve multiple, category factor,
+growth multiplier, seasoning, launch odds, value-if-launched and the held-out residual band — is
+written into each row's `model` object and shown on the row's page, so the board can be reproduced from
+the model and the snapshot alone.
 
 ## What this is not
 
 The score has no outcome variable. The snapshot never shows a pre-token protocol after it launches, so
-"what a token would be worth" is the peers' price for its kind applied to its record — a hypothesis, not
-a measurement, and the page says so on every row. Two limits follow from that and are worth stating
-plainly: 102 of the 198 rows read the whole market's one multiple, and the rank order is almost entirely
-TVL's (Spearman 0.97 between rank and TVL). The board is a triage: it says which records are large,
-moving and old enough to look at, and what the market pays for that kind of record. It does not say which
-one launches, or at what price.
+"what a token would be worth" is a hypothesis tested only against peers that already trade — not a
+measurement, and the page says so on every row. Two limits follow and are worth stating plainly: the
+chain misses by ×2.99, so the numbers are priors rather than prices; and size still leads the ranking
+(Spearman 0.84 between rank and TVL), with growth and launch odds reordering the edges rather than
+overturning the top. The board is a triage: it says which records are large, moving and old enough to
+look at, and what the market pays for that kind of record. It does not say which one launches, or at
+what price.
 
-`tests/` covers the reader, the model, the farm plans and the gate checks (54 tests, `node --test
-tests/`). `tests/entry.test.ts` runs the entry as the scorer does — twice, on one fixture, under a zero
-umask — and compares every output file byte for byte. `scripts/repro.mjs` is the same check against any
+`tests/` covers the reader, the model, the farm plans and the gate checks (`node --test tests/`).
+`tests/entry.test.ts` runs the entry as the scorer does — twice, on one fixture, under a zero umask —
+and compares every output file byte for byte. `scripts/repro.mjs` is the same check against any
 snapshot, printed as a sha256 manifest: on the sealed one, ten files, the same bytes in both runs.
 
 ## The farm plan
@@ -122,7 +131,7 @@ Four views over one board, each a hash route so a screenshot names the state it 
 
 - `#/board` — the ranked rows, filterable by watchlist, floor, age and twins, searchable, sortable
 - `#/detail/<slug>` — one protocol: the arithmetic line by line, the record itself, and the farm plan
-- `#/model` — the calibration: multiples by category, the formula, who has no token by age
+- `#/model` — the held-out tests: the size curve versus a flat multiple, kept and rejected terms, the launch odds, and who has no token by age
 - `#/live`, `#/set-aside` — the two sets the board keeps apart: tokens that already trade, and records
   the rule refuses, with the reason
 

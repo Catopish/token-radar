@@ -1,8 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, capitalFor, chainGas, farmSteps, holdDaysFor } from '../lib/farm.ts';
+import { actionFor, capitalFor, chainGas, farmEconomics, farmSteps, holdDaysFor, DROP_SHARE, FARM_WALLETS, CAPITAL_APY } from '../lib/farm.ts';
 
 const base = { name: 'Zephyr', category: 'Lending', chains: ['Ethereum'], tvl_usd: 300_000_000, age_days: 400 };
+
+test('farmEconomics: expected value is the implied value times a stated drop share, less gas and the capital cost', () => {
+  const e = farmEconomics({ ...base, implied_value_usd: 300_000_000 });
+  assert.equal(DROP_SHARE, 0.05);
+  assert.equal(FARM_WALLETS, 2_500);
+  assert.equal(CAPITAL_APY, 0.05);
+  assert.equal(e.position_usd, 100);
+  assert.equal(e.drop_usd, 6_000);
+  assert.equal(e.gas_usd, 4 * chainGas('Ethereum').per_tx_usd + Math.ceil(e.hold_days / 7) * chainGas('Ethereum').weekly_usd);
+  assert.ok(Math.abs(e.capital_cost_usd - 1.2329) < 1e-4);
+  assert.ok(Math.abs(e.net_usd - 5_834.7671) < 1e-4);
+  assert.equal(e.hours, 4.25);
+  assert.ok(Math.abs(e.net_per_hour_usd - 1_372.8864) < 1e-3);
+  assert.equal(e.verdict, 'farm now');
+});
+
+test('farmEconomics: a small expected drop is a skip, a middling one marginal, and a negative net is never farm now', () => {
+  assert.equal(farmEconomics({ ...base, implied_value_usd: 1_000_000 }).verdict, 'skip');
+  assert.equal(farmEconomics({ ...base, implied_value_usd: 10_000_000, chains: ['Base'] }).verdict, 'marginal');
+  assert.equal(farmEconomics({ ...base, implied_value_usd: 300_000_000, chains: ['Solana'] }).verdict, 'farm now');
+  const cheapGas = farmEconomics({ ...base, implied_value_usd: 300_000_000 });
+  const mainnet = farmEconomics({ ...base, implied_value_usd: 300_000_000, chains: ['Ethereum'] });
+  const cent = farmEconomics({ ...base, implied_value_usd: 300_000_000, chains: ['Solana'] });
+  assert.ok(cheapGas.gas_usd === mainnet.gas_usd && cent.gas_usd < mainnet.gas_usd);
+});
 
 test('capitalFor: the capital follows the TVL', () => {
   assert.deepEqual(
@@ -34,6 +59,28 @@ test('chainGas: each chain names what a transaction costs', () => {
   assert.equal(chainGas('Zchain').tier, 'sub-dollar');
   for (const chain of ['Ethereum', 'Solana', 'Base', 'Zchain']) assert.match(chainGas(chain).per_tx, /\$/);
   assert.match(chainGas('Ethereum').weekly, /\$/);
+});
+
+test('farm economics and steps use the same gas assumptions as the chain the plan farms on', () => {
+  const basePlan = { ...base, implied_value_usd: 300_000_000, chains: ['Base', 'Ethereum'] };
+  const gas = chainGas('Base');
+  const e = farmEconomics(basePlan);
+  assert.equal(gas.per_tx_usd, 0.25);
+  assert.equal(gas.weekly_usd, 0.25);
+  assert.equal(e.chain, 'Base');
+  assert.equal(e.gas_per_tx_usd, gas.per_tx_usd);
+  assert.equal(e.gas_weekly_usd, gas.weekly_usd);
+  assert.equal(e.gas_usd, 4 * gas.per_tx_usd + Math.ceil(e.hold_days / 7) * gas.weekly_usd);
+  const steps = farmSteps(basePlan).join('\n');
+  assert.match(steps, /about \$0\.25 a transaction on Base/);
+  assert.match(steps, /about \$0\.25 of gas a week/);
+
+  const mainnetPlan = { ...basePlan, chains: ['Ethereum', 'Base'] };
+  const mainnetGas = chainGas('Ethereum');
+  const mainnet = farmEconomics(mainnetPlan);
+  assert.equal(mainnet.chain, 'Ethereum');
+  assert.equal(mainnet.gas_usd, 4 * mainnetGas.per_tx_usd + Math.ceil(mainnet.hold_days / 7) * mainnetGas.weekly_usd);
+  assert.match(farmSteps(mainnetPlan).join('\n'), /about \$10 of gas a week/);
 });
 
 test('farmSteps: six to twelve steps, each an action with a cost and a time', () => {

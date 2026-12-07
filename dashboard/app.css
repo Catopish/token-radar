@@ -149,6 +149,7 @@ tr.top td.rank { color: var(--amber); }
 td.value { width: 210px; }
 .value-line { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; }
 .value-num { font: 600 13.5px/1 var(--mono); color: var(--amber); font-variant-numeric: tabular-nums; }
+.value-odds { margin-top: 3px; text-align: right; font: 9.5px/1.2 var(--mono); color: var(--dim); letter-spacing: 0.03em; }
 .value-bar { height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.06); margin-top: 5px; }
 .value-bar i { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, rgba(242, 181, 68, 0.35), var(--amber)); }
 
@@ -173,6 +174,30 @@ td.value { width: 210px; }
 .strip .k { font: 10.5px/1 var(--sans); letter-spacing: 0.11em; text-transform: uppercase; color: var(--dim); }
 .strip .v { font: 600 17px/1.3 var(--mono); margin-top: 6px; color: var(--text); }
 .strip .s { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+/* ---- the accounting strip and the board-file check ------------------------------------------------ */
+
+.accounting {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center;
+  padding: 8px 13px; margin: 8px 0 0;
+  border: 1px solid var(--line); border-radius: 9px; background: rgba(16, 20, 28, 0.55);
+}
+.accounting .sum { font: 12px/1.4 var(--mono); color: var(--muted); white-space: nowrap; }
+.accounting .sum b { color: var(--text); font-weight: 600; }
+.accounting .why { font: 11px/1.4 var(--mono); color: var(--dim); }
+.board-check { font: 10.5px/1.35 var(--mono); text-align: right; color: var(--dim); }
+.board-check.ok { color: var(--teal); }
+.board-check.bad { color: var(--rose); }
+
+td.farm-cell { white-space: nowrap; width: 132px; }
+.verdict {
+  display: inline-block; padding: 2px 7px; border-radius: 4px;
+  font: 9.5px/1.45 var(--sans); letter-spacing: 0.07em; text-transform: uppercase; font-weight: 600;
+}
+.verdict.farm { color: var(--teal); background: rgba(78, 207, 165, 0.13); }
+.verdict.marginal { color: var(--amber); background: rgba(242, 181, 68, 0.13); }
+.verdict.skip { color: var(--dim); background: rgba(255, 255, 255, 0.055); }
+.farm-cell .rate { margin-left: 7px; font: 11px/1 var(--mono); color: var(--muted); }
 
 /* ---- detail --------------------------------------------------------------------------------------- */
 
@@ -234,7 +259,40 @@ td.value { width: 210px; }
 }
 .plan .cost { color: var(--muted); }
 
+/* the farm verdict panel */
+.farm-panel { border-color: rgba(78, 207, 165, 0.2); }
+.farm-panel.marginal { border-color: rgba(242, 181, 68, 0.24); }
+.farm-panel.skip { border-color: var(--line); }
+.verdict-head { display: flex; align-items: baseline; gap: 16px; padding: 11px 16px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+.verdict-head .verdict { font-size: 10.5px; padding: 3px 9px; }
+.verdict-rate { font: 600 20px/1 var(--mono); color: var(--text); }
+.verdict-rate small, .verdict-net small { display: block; font: 10px/1.4 var(--sans); color: var(--dim); margin-top: 3px; }
+.verdict-net { margin-left: auto; text-align: right; font: 13px/1 var(--mono); color: var(--muted); }
+.econ { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 0; padding: 4px 16px 10px; }
+.econ > div { padding: 5px 10px 5px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.04); }
+.econ dt { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; }
+.econ dd { margin: 1px 0 0; font: 12px/1.4 var(--mono); color: var(--text); }
+.econ small { display: block; color: var(--dim); font-size: 10px; line-height: 1.35; margin-top: 1px; }
+
 /* ---- the model page ------------------------------------------------------------------------------- */
+
+.validation-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; margin-bottom: 16px; }
+.vmetrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
+.vmetrics > div { padding: 9px 12px; background: rgba(16, 20, 28, 0.9); }
+.vmetrics .k { font: 9.5px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--dim); }
+.vmetrics .v { font: 600 18px/1.25 var(--mono); color: var(--text); margin-top: 4px; }
+.vmetrics .s { font-size: 10px; line-height: 1.3; color: var(--dim); margin-top: 1px; }
+table.terms { width: 100%; border-collapse: collapse; }
+table.terms th { text-align: left; font: 9.5px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--dim); padding: 7px 12px; border-bottom: 1px solid var(--line); }
+table.terms th.num, table.terms td.num { text-align: right; }
+table.terms td { padding: 5px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); font-size: 11.5px; }
+table.terms td b { font-weight: 600; text-transform: capitalize; }
+table.terms td.num { font-family: var(--mono); }
+table.terms td.down, table.terms td.up { font-size: 10px; letter-spacing: 0.07em; text-transform: uppercase; font-weight: 600; }
+.miss-callout { margin: 9px 12px 4px; padding: 8px 11px; border-radius: 7px; font-size: 11.5px; line-height: 1.45; }
+.miss-callout.bad { color: #f0b6bf; background: rgba(232, 104, 122, 0.09); border: 1px solid rgba(232, 104, 122, 0.24); }
+.miss-callout.ok { color: var(--teal); background: rgba(78, 207, 165, 0.08); border: 1px solid rgba(78, 207, 165, 0.2); }
+.miss-callout b { color: var(--text); }
 
 .model-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 22px; }
 .cats { width: 100%; border-collapse: collapse; }
@@ -265,7 +323,9 @@ td.value { width: 210px; }
 @media (max-width: 1080px) {
   .masthead { grid-template-columns: 1fr; gap: 8px; align-items: start; }
   .snapshot { text-align: left; }
-  .detail-grid, .model-grid { grid-template-columns: 1fr; }
+  .detail-grid, .model-grid, .validation-grid { grid-template-columns: 1fr; }
   .strip { grid-template-columns: repeat(2, 1fr); }
+  .accounting { grid-template-columns: 1fr; gap: 3px; }
+  .board-check { text-align: left; }
   main, .masthead, .modes, .colophon { padding-left: 18px; padding-right: 18px; }
 }

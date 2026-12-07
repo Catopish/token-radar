@@ -4,9 +4,10 @@
 // fails at build time with the reason, never on the scorer's row with no rate. The same function is
 // what the tests assert, so the check cannot drift from what the entry claims.
 
+import { createHash } from 'node:crypto';
 import type { Snapshot } from './snapshot.ts';
-import type { BoardRow, Calibration, LiveRow, ModelConstants, SetAsideRow } from './model.ts';
-import { MODEL, MODEL_VERSION, TWIN_GAP, calibrationSummary } from './model.ts';
+import type { BoardRow, Calibration, LiveRow, ModelConstants, ModelTerms, ModelValidation, OddsTerms, SetAsideRow } from './model.ts';
+import { MODEL, MODEL_VERSION, TWIN_GAP, calibrationSummary, isPreToken, liveRows, setAsideRows } from './model.ts';
 
 /** The smallest board the gate reads. */
 export const MIN_ROWS = 100;
@@ -74,11 +75,11 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
     if (
       !isWhole(row.value_low_usd) ||
       !isWhole(row.value_high_usd) ||
-      row.value_low_usd < 0 ||
-      row.value_high_usd < 0 ||
+      row.value_low_usd < 1 ||
+      row.value_high_usd < 1 ||
       row.value_high_usd > MAX_VALUE
     ) {
-      return `board.json: ${row.slug} has a band of ${String(row.value_low_usd)}..${String(row.value_high_usd)}, not two whole values from 0 up to ${MAX_VALUE}`;
+      return `board.json: ${row.slug} has a band of ${String(row.value_low_usd)}..${String(row.value_high_usd)}, not two positive whole values at most ${MAX_VALUE}`;
     }
     if (row.value_low_usd > row.value_high_usd) {
       return `board.json: ${row.slug} has a band that runs backwards, ${row.value_low_usd}..${row.value_high_usd}`;
@@ -122,9 +123,41 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
   return null;
 }
 
+/** A board.json check the page can recompute: a hash over every row's rank, slug and three values. */
+export function boardFingerprint(board: BoardRow[]): string {
+  const projection = board.map((r) => [r.rank, r.slug, r.implied_value_usd, r.value_low_usd, r.value_high_usd]);
+  return createHash('sha256').update(JSON.stringify(projection)).digest('hex');
+}
+
+/** Where all 758 records went: the three disjoint sets, the live subset shown, and why each set-aside. */
+export function accountingOf(snapshot: Snapshot): {
+  total: number;
+  ranked: number;
+  live_token: number;
+  live_shown: number;
+  exchange_live: number;
+  set_aside: number;
+  reasons: Record<string, number>;
+} {
+  const aside = setAsideRows(snapshot);
+  const liveToken = snapshot.protocols.filter((p) => !isPreToken(p)).length;
+  const liveShown = liveRows(snapshot).length;
+  const reasons: Record<string, number> = { exchange: 0, derived: 0, versioned: 0, wrapped: 0 };
+  for (const row of aside) reasons[row.reason] = (reasons[row.reason] ?? 0) + 1;
+  return {
+    total: snapshot.protocols.length,
+    ranked: snapshot.protocols.filter((p) => isPreToken(p)).length - aside.length,
+    live_token: liveToken,
+    live_shown: liveShown,
+    exchange_live: liveToken - liveShown,
+    set_aside: aside.length,
+    reasons,
+  };
+}
+
 /** What the dashboard reads: `window.RADAR = {...};`, every figure the page shows. */
 export function dataScript(
-  radar: { board: BoardRow[]; live: LiveRow[]; setAside: SetAsideRow[]; calibration: Calibration },
+  radar: { board: BoardRow[]; live: LiveRow[]; setAside: SetAsideRow[]; calibration: Calibration; validation: ModelValidation; terms: ModelTerms; oddsTerms: OddsTerms },
   snapshot: Snapshot,
   model: ModelConstants = MODEL,
 ): string {
@@ -141,6 +174,15 @@ export function dataScript(
       watchlist: snapshot.watchlist,
     },
     calibration: calibrationSummary(radar.calibration),
+    validation: radar.validation,
+    terms: radar.terms,
+    odds_terms: radar.oddsTerms,
+    accounting: accountingOf(snapshot),
+    board_check: {
+      sha256: boardFingerprint(radar.board),
+      rows: radar.board.length,
+      fields: 'rank, slug, implied, low, high',
+    },
     board: radar.board,
     live: radar.live,
     set_aside: radar.setAside,
