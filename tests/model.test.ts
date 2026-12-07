@@ -301,3 +301,79 @@ test('buildBoard: every number on the row is round or cut to four decimals, so t
     }
   }
 });
+
+test("calibrate: every peer group carries the middle half of its multiples, and a thin category reads the market's", () => {
+  const ratios = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+  const snap = snapshot([
+    ...ratios.map((r, i) => protocol(`d-${i}`, { category: 'Dexs', tvl_usd: 100, mcap_usd: 100 * r, symbol: `D${i}` })),
+    protocol('lend', { category: 'Lending', tvl_usd: 100, mcap_usd: 10, symbol: 'L1' }),
+    protocol('new', { category: 'Lending' }),
+  ]);
+  const cal = calibrate(snap);
+  const dexs = cal.categoryOf('Dexs');
+  near(dexs.low, 0.25);
+  near(dexs.high, 0.65);
+  assert.ok(dexs.low <= dexs.multiple && dexs.multiple <= dexs.high);
+  assert.ok(cut4(dexs.low) && cut4(dexs.high));
+  // One peer is too few to read alone: Lending is read at the market's row, band and all.
+  assert.equal(cal.categoryOf('Lending'), cal.categoryOf(null));
+  const market = cal.categoryOf(null);
+  near(market.low, 0.15);
+  near(market.high, 0.65);
+  assert.ok(cut4(market.low) && cut4(market.high));
+});
+
+test('calibrate: where the market pulls a category past its own peers, the band reaches the multiple it was read at', () => {
+  const snap = snapshot([
+    protocol('t-1', { category: 'Thin', tvl_usd: 100, mcap_usd: 10, symbol: 'T1' }),
+    protocol('t-2', { category: 'Thin', tvl_usd: 100, mcap_usd: 11, symbol: 'T2' }),
+    protocol('t-3', { category: 'Thin', tvl_usd: 100, mcap_usd: 12, symbol: 'T3' }),
+    ...many(12, (i) => protocol(`b-${i}`, { category: 'Dexs', tvl_usd: 1_000, mcap_usd: 400 + i, symbol: `B${i}` })),
+  ]);
+  const cal = calibrate(snap);
+  const thin = cal.categoryOf('Thin');
+  assert.ok(thin.multiple > 0.12, `the market pulled the multiple past its own peers: ${thin.multiple}`);
+  assert.ok(thin.low <= thin.multiple && thin.multiple <= thin.high);
+  near(thin.low, 0.1);
+  near(thin.high, thin.multiple);
+});
+
+test('impliedValue: a row carries the value at both ends of its peer band, through the same chain, in whole dollars', () => {
+  const snap = snapshot([
+    ...many(6, (i) => protocol(`peer-${i}`, { category: 'Dexs', tvl_usd: 100_000_000, mcap_usd: 10_000_000 + i * 20_000_000, symbol: `P${i}` })),
+    protocol('new', { category: 'Dexs', tvl_usd: 44_000_000, change_7d: 9, listed_at: listedAt(120) }),
+  ]);
+  const cal = calibrate(snap);
+  const p = snap.protocols[6]!;
+  const v = impliedValue(p, snap.as_of, cal);
+  const cat = cal.categoryOf('Dexs');
+  const half = (n: number) => Math.floor(n + 0.5);
+  const at = (multiple: number) => half(half(half(p.tvl_usd * multiple) * v.growth_multiplier) * v.seasoning);
+  assert.equal(v.peer_low, cat.low);
+  assert.equal(v.peer_high, cat.high);
+  assert.equal(v.value_low_usd, at(cat.low));
+  assert.equal(v.value_high_usd, Math.max(v.implied_value_usd, at(cat.high)));
+  assert.ok(v.value_low_usd <= v.implied_value_usd && v.implied_value_usd <= v.value_high_usd);
+  for (const n of [v.value_low_usd, v.value_high_usd]) assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= 1e14);
+});
+
+test('buildBoard: every row carries its band, and with no peers to range against the two ends meet', () => {
+  const banded = buildBoard(
+    snapshot([
+      ...many(6, (i) => protocol(`peer-${i}`, { category: 'Dexs', tvl_usd: 100_000_000, mcap_usd: 10_000_000 + i * 20_000_000, symbol: `P${i}` })),
+      ...many(30, (i) => protocol(`q-${i}`, { category: 'Dexs', tvl_usd: 5_000_000 + i * 1_000_000 })),
+    ]),
+  );
+  for (const row of banded) {
+    assert.ok(row.value_low_usd >= 0 && row.value_low_usd <= row.implied_value_usd, `${row.slug} ${row.value_low_usd} ${row.implied_value_usd}`);
+    assert.ok(row.implied_value_usd <= row.value_high_usd && row.value_high_usd <= 1e14);
+    assert.ok(row.model.peer_low <= row.model.peer_multiple && row.model.peer_multiple <= row.model.peer_high);
+    assert.ok(cut4(row.model.peer_low) && cut4(row.model.peer_high));
+  }
+  const lonely = buildBoard(snapshot(many(30, (i) => protocol(`s-${i}`, { tvl_usd: 60_000_000 + i * 1_000_000 }))));
+  for (const row of lonely) {
+    assert.equal(row.model.peer_count, 0);
+    assert.equal(row.value_low_usd, row.implied_value_usd);
+    assert.equal(row.value_high_usd, row.implied_value_usd);
+  }
+});

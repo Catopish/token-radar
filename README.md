@@ -1,22 +1,27 @@
 # Token Radar
 
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/Catopish/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/Catopish/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
 A ranked board of protocols that have no token yet, scored by what their record says a token would be
 worth — and a farm plan for each one, so a row can be acted on rather than admired.
 
-One command reads the sealed snapshot and writes everything the judge opens:
+## Run it
 
 ```sh
 node main.ts --input /input/snapshot.json --output /output
 ```
 
-Node 22.18 or later. No dependencies, no build step: the `.ts` files run as they are, and the page reads
-one plain `data.js` beside it.
+One command reads the sealed snapshot and writes everything the judge opens. Node 22.18 or later. No
+dependencies, no build step: the `.ts` files run as they are, and the page reads one plain `data.js`
+beside it.
 
 ## What it writes
 
 | file | what it is |
 | --- | --- |
-| `board.json` | the ranked board: one row per pre-token protocol, ranks 1..N, strictly descending value |
+| `board.json` | the ranked board: one row per pre-token protocol, ranks 1..N, a value that never rises as the rank climbs, and the band it sits in |
 | `data.js` | the same board plus the calibration behind it, as the page's only input |
 | `dashboard/` | the page: `index.html`, `app.css`, `app.js`, under 64 KB of source |
 | `screenshots/` | four states of that page, 1440×900 |
@@ -42,6 +47,12 @@ is weighed against the whole market's and held within 2× of it. This is the onl
 inherits from others, and the page prints each category's median beside the multiple it actually used,
 so any row's number can be recomputed by hand.
 
+The **middle half** of those peers — their lower and upper quartile — sits beside the median, and every
+row carries that band run through its own chain, as `value_low_usd`..`value_high_usd` in `board.json`.
+It is the one place the model states how much the reading depends on which peers it was read against:
+across this snapshot the middle half of a category spans 0.03× to 1.00× of TVL, an order of magnitude,
+which is why the median is the level a row is read at and no single peer's multiple is.
+
 **`growth` — how the record is moving against the market.** The 7-day change minus the market's median
 7-day change (−8.2% on this snapshot), at half weight, clamped to −50%..+100%. A protocol that held
 its TVL while the median lost 8% is ahead, and gets credit for it; one that fell twice as far is not
@@ -65,9 +76,13 @@ Two further checks the model makes explicit rather than hiding:
   watchlist, not what an analyst can see.
 
 `model_version` is `peer-radar-1`. Every intermediate figure — the category median, the multiple read,
-the growth multiple, the seasoning — is written into `board.json` and shown on each row's page, so the
-board can be reproduced from the model and the snapshot alone. `tests/` covers the model, the farm
-plans and the gate checks (35 tests, `node --test tests/`).
+the middle half, the growth multiple, the seasoning — is written into `board.json` and shown on each
+row's page, so the board can be reproduced from the model and the snapshot alone.
+
+`tests/` covers the reader, the model, the farm plans and the gate checks (53 tests, `node --test
+tests/`). `tests/entry.test.ts` runs the entry as the scorer does — twice, on one fixture, under a zero
+umask — and compares every output file byte for byte. `scripts/repro.mjs` is the same check against any
+snapshot, printed as a sha256 manifest: on the sealed one, ten files, the same bytes in both runs.
 
 ## The farm plan
 
@@ -97,7 +112,8 @@ Read from disk, no network, no framework.
 - `lib/farm.ts` — farm plans from the record alone
 - `lib/output.ts` — `board.json`, `data.js`, and the checks each must pass
 - `dashboard/` — the page
-- `tests/` — the model, the farm plans, the gate (`node --test tests/`)
+- `scripts/repro.mjs` — two runs on one snapshot, compared byte for byte, with a sha256 manifest
+- `tests/` — the reader, the model, the farm plans, the gate, and the entry run as the scorer runs it
 - `vendor/makefun-board.ts` — the kit's dossier builder, copied byte for byte
 
 MIT.

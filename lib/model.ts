@@ -125,11 +125,11 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-/** A number cut to four decimals: the most any figure on a row carries. */
 /** Rounded half up, spelled out: `Math.round` ties upward for positives, and the model says which way a
  *  tie goes rather than leaving it to whichever language reads the row afterwards. */
 const roundHalfUp = (n: number): number => Math.floor(n + 0.5);
 
+/** A number cut to four decimals: the most any figure on a row carries. */
 const round4 = (n: number): number => roundHalfUp(n * 1e4) / 1e4;
 
 /** The median of a non-empty list. */
@@ -139,12 +139,22 @@ function median(values: number[]): number {
   return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
 }
 
-/** One category's peer group: how many peers, and the multiple the model reads from them. */
+/** The middle half of a non-empty list: its lower and upper quartile, each the median of one half. */
+function quartiles(values: number[]): { low: number; high: number } {
+  if (values.length < 2) return { low: values[0]!, high: values[0]! };
+  const s = [...values].sort((a, b) => a - b);
+  const half = s.length >> 1;
+  return { low: median(s.slice(0, half)), high: median(s.slice(s.length - half)) };
+}
+
+/** One category's peer group: how many peers, the multiple the model reads from them, and the middle half of them. */
 export interface CategoryMultiple {
   category: string | null;
   peers: number;
   median: number;
   multiple: number;
+  low: number;
+  high: number;
 }
 
 /** One row of the cohort table: the protocols listed `from` to `to` days ago, and how many record no token. */
@@ -162,6 +172,9 @@ export interface Calibration {
   fallback_multiple: number;
   peer_count: number;
   global_multiple: number;
+  /** The middle half of every peer group, for the page's own row of the category table. */
+  global_low: number;
+  global_high: number;
   categories: CategoryMultiple[];
   market_change_7d: number;
   market_count: number;
@@ -178,6 +191,8 @@ export interface Calibration {
 export interface ModelInputs {
   peer_multiple: number;
   peer_count: number;
+  peer_low: number;
+  peer_high: number;
   growth_pct: number;
   growth_multiplier: number;
   market_change_7d: number;
@@ -225,10 +240,20 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL): Ca
       // Few peers make a noisy median. The category is read as its peers' median weighed against min_peers
       // peers of the global one: with three peers it sits halfway to the global, and each further peer moves it closer.
       const n = g.ratios.length;
-      const multiple = (n * held + model.min_peers * global_multiple) / (n + model.min_peers);
-      return { category: g.category, peers: n, median: round4(m), multiple: round4(multiple) };
+      const multiple = round4((n * held + model.min_peers * global_multiple) / (n + model.min_peers));
+      // The middle half of the peers, reaching the multiple itself where the market's weight pulled it past them.
+      const { low, high } = quartiles(g.ratios);
+      return { category: g.category, peers: n, median: round4(m), multiple, low: round4(Math.min(low, multiple)), high: round4(Math.max(high, multiple)) };
     });
-  const globalGroup: CategoryMultiple = { category: null, peers: every.length, median: global_multiple, multiple: global_multiple };
+  const global_quartiles = every.length > 0 ? quartiles(every) : { low: FALLBACK_MULTIPLE, high: FALLBACK_MULTIPLE };
+  const globalGroup: CategoryMultiple = {
+    category: null,
+    peers: every.length,
+    median: global_multiple,
+    multiple: global_multiple,
+    low: round4(Math.min(global_quartiles.low, global_multiple)),
+    high: round4(Math.max(global_quartiles.high, global_multiple)),
+  };
 
   const ages = new Map<string, number | null>();
   for (const p of snapshot.protocols) ages.set(p.slug, ageDays(snapshot.as_of, p.listed_at));
@@ -260,6 +285,8 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL): Ca
     fallback_multiple: FALLBACK_MULTIPLE,
     peer_count: every.length,
     global_multiple,
+    global_low: globalGroup.low,
+    global_high: globalGroup.high,
     categories,
     market_change_7d: changes.length > 0 ? round4(median(changes)) : 0,
     market_count: changes.length,
@@ -313,6 +340,8 @@ export function modelInputs(p: SnapshotProtocol, asOf: string, cal: Calibration,
   return {
     peer_multiple: category.multiple,
     peer_count: category.peers,
+    peer_low: category.low,
+    peer_high: category.high,
     growth_pct: growthPct(p.change_7d, cal, model),
     growth_multiplier,
     market_change_7d: cal.market_change_7d,
@@ -322,10 +351,31 @@ export function modelInputs(p: SnapshotProtocol, asOf: string, cal: Calibration,
   };
 }
 
-/** The model's inputs for one protocol and the implied value they give. */
-export function impliedValue(p: SnapshotProtocol, asOf: string, cal: Calibration, model: ModelConstants = MODEL): ModelInputs & { implied_value_usd: number } {
+/**
+ * The model's inputs for one protocol and the implied value they give, with the value at both ends of
+ * the peer band: the middle half of the peers, run through the same chain, so the row says not only
+ * what the model reads but how far the reading would move with the peers it could have read.
+ */
+export function impliedValue(
+  p: SnapshotProtocol,
+  asOf: string,
+  cal: Calibration,
+  model: ModelConstants = MODEL,
+): ModelInputs & { implied_value_usd: number; value_low_usd: number; value_high_usd: number } {
   const inputs = modelInputs(p, asOf, cal, model);
-  return { ...inputs, implied_value_usd: Math.max(1, roundHalfUp(inputs.token_value_usd * inputs.seasoning)) };
+  /** The chain this row runs, at any multiple: what the value would be if the peers were read that way. */
+  const chainAt = (multiple: number): number => {
+    const token = roundHalfUp(roundHalfUp(p.tvl_usd * multiple) * inputs.growth_multiplier);
+    return roundHalfUp(token * inputs.seasoning);
+  };
+  const implied_value_usd = Math.max(1, chainAt(inputs.peer_multiple));
+  return {
+    ...inputs,
+    implied_value_usd,
+    // The low end cuts to whole dollars like the rest and may be 0, which says under a dollar, not nothing.
+    value_low_usd: chainAt(inputs.peer_low),
+    value_high_usd: Math.max(implied_value_usd, chainAt(inputs.peer_high)),
+  };
 }
 
 /** One row of board.json: the ranked board's row, with the figures that produced its value. */
@@ -346,6 +396,8 @@ export interface BoardRow {
   on_watchlist: boolean;
   tvl_twins: string[];
   implied_value_usd: number;
+  value_low_usd: number;
+  value_high_usd: number;
   model: ModelInputs;
   farm_steps: string[];
 }
@@ -433,9 +485,13 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     on_watchlist: watch.has(p.slug),
     tvl_twins: twins.get(p.slug) ?? [],
     implied_value_usd: v.implied_value_usd,
+    value_low_usd: v.value_low_usd,
+    value_high_usd: v.value_high_usd,
     model: {
       peer_multiple: v.peer_multiple,
       peer_count: v.peer_count,
+      peer_low: v.peer_low,
+      peer_high: v.peer_high,
       growth_pct: v.growth_pct,
       growth_multiplier: v.growth_multiplier,
       market_change_7d: v.market_change_7d,

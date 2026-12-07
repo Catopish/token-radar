@@ -39,13 +39,27 @@ test('boardIssue: implied value must not rise as rank rises, a tie between two r
   const board = buildBoard(snap);
   const rise = copy(board);
   rise[1]!.implied_value_usd = rise[0]!.implied_value_usd + 1;
+  rise[1]!.value_high_usd = rise[1]!.implied_value_usd;
   assert.match(boardIssue(rise, snap) ?? '', /rank 2|does not fall/);
   // Two protocols with the same evidence share one value: the gate refuses a rise, not a tie.
   const tied = copy(board);
   tied[1]!.implied_value_usd = tied[0]!.implied_value_usd;
+  tied[1]!.value_high_usd = tied[1]!.implied_value_usd;
   assert.equal(boardIssue(tied, snap), null);
-  const flat = copy(board).map((r) => ({ ...r, implied_value_usd: 7 }));
+  const flat = copy(board).map((r) => ({ ...r, implied_value_usd: 7, value_low_usd: 7, value_high_usd: 7 }));
   assert.match(boardIssue(flat, snap) ?? '', /same/);
+});
+
+test('boardIssue: a value outside its own band, or a band that is not two whole dollars, is refused', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  const outside = copy(board);
+  outside[3]!.value_low_usd = 0;
+  outside[3]!.value_high_usd = outside[3]!.implied_value_usd - 1;
+  assert.match(boardIssue(outside, snap) ?? '', /outside its own band/);
+  const broken = copy(board);
+  broken[0]!.value_high_usd = 0;
+  assert.match(boardIssue(broken, snap) ?? '', /band of/);
 });
 
 test('boardIssue: every row needs a positive whole value the gate can read, and a slug the snapshot lists', () => {
@@ -54,6 +68,8 @@ test('boardIssue: every row needs a positive whole value the gate can read, and 
   for (const bad of [0, -5, 1.5, Number.MAX_SAFE_INTEGER, 100_000_000_000_001]) {
     const rows = copy(board);
     rows[0]!.implied_value_usd = bad;
+    rows[0]!.value_low_usd = 1;
+    rows[0]!.value_high_usd = Math.max(1, Math.floor(bad));
     assert.match(boardIssue(rows, snap) ?? '', /implied_value_usd/, `value ${bad} was accepted`);
   }
   const invented = copy(board);

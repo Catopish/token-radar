@@ -211,6 +211,13 @@ if (!R) {
       line('Seasoning', `${age(row.age_days)} listed, × ${m.seasoning.toFixed(4)}`, usd(row.implied_value_usd),
         `A listing earns full weight at ${model.seasoning_days} days: it holds ${Math.round(m.seasoning * 100)}% of it, never under ${Math.round(model.seasoning_floor * 100)}%.`, true));
 
+    // The band the reading sits in: the middle half of the peers, in the model's own unit.
+    const band = h('p', { class: 'note' },
+      h('b', {}, 'Middle half: '),
+      m.peer_low === m.peer_high
+        ? 'no peer spread to range against, so the reading is the multiple its peers give.'
+        : `the ${whole(m.peer_count)} peers it is read with trade between ${mlt(m.peer_low)} and ${mlt(m.peer_high)} of TVL; the row is read at the ${mlt(m.peer_multiple)} their median gives.`);
+
     const entry = (k, v, missing) => h('div', {}, h('dt', {}, k), h('dd', { class: missing ? 'none' : null }, v));
     const record = h('dl', { class: 'record' },
       entry('Market cap', row.mcap_usd === null ? 'none recorded' : usd(row.mcap_usd), row.mcap_usd === null),
@@ -240,7 +247,7 @@ if (!R) {
         h('p', { class: 'detail-meta' }, `#${row.rank} · ${row.category ?? 'unfiled'} · `, h('span', { class: 'chain' }, row.chains.join(' · ') || 'no chain'), ` · listed ${row.listed_at ?? 'unknown'} · ${age(row.age_days)} old`)),
       h('div', { class: 'detail-grid' },
         h('div', {},
-          h('div', { class: 'panel' }, h('h2', {}, 'The arithmetic ', h('b', {}, 'TVL × multiple × growth × seasoning')), ledger),
+          h('div', { class: 'panel' }, h('h2', {}, 'The arithmetic ', h('b', {}, 'TVL × multiple × growth × seasoning')), ledger, band),
           h('div', { class: 'panel', style: 'margin-top:14px' }, h('h2', {}, 'What the record says ', h('b', {}, 'no token in any of three fields')), record, ...notes)),
         h('div', { class: 'panel' }, h('h2', {}, 'How to farm it ', h('b', {}, `${row.farm_steps.length} steps, then hold`)), plan)),
     );
@@ -256,10 +263,10 @@ if (!R) {
 
   function modelView() {
     const cats = h('table', { class: 'cats' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Category'), h('th', { class: 'num' }, 'Peers'), h('th', { class: 'num' }, 'Median'), h('th', { class: 'num' }, 'Read at'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Category'), h('th', { class: 'num' }, 'Peers'), h('th', { class: 'num' }, 'Median'), h('th', { class: 'num' }, 'Middle half'), h('th', { class: 'num' }, 'Read at'))),
       h('tbody', {},
-        ...cal.categories.map((c) => h('tr', {}, h('td', {}, c.category ?? 'unfiled'), h('td', { class: 'num' }, c.peers), h('td', { class: 'num' }, mlt(c.median)), h('td', { class: 'num' }, mlt(c.multiple)))),
-        h('tr', {}, h('td', { class: 'self' }, 'every category, at once'), h('td', { class: 'num' }, cal.peer_count), h('td', { class: 'num' }, mlt(cal.global_multiple)), h('td', { class: 'num' }, mlt(cal.global_multiple)))));
+        ...cal.categories.map((c) => h('tr', {}, h('td', {}, c.category ?? 'unfiled'), h('td', { class: 'num' }, c.peers), h('td', { class: 'num' }, mlt(c.median)), h('td', { class: 'num' }, `${mlt(c.low)} – ${mlt(c.high)}`), h('td', { class: 'num' }, mlt(c.multiple)))),
+        h('tr', {}, h('td', { class: 'self' }, 'every category, at once'), h('td', { class: 'num' }, cal.peer_count), h('td', { class: 'num' }, mlt(cal.global_multiple)), h('td', { class: 'num' }, `${mlt(cal.global_low)} – ${mlt(cal.global_high)}`), h('td', { class: 'num' }, mlt(cal.global_multiple)))));
 
     const cohorts = h('div', {}, ...cal.cohorts.map((c) => h('div', { class: 'cohort' },
       h('span', { class: 'band' }, `${c.from_age_days}–${c.to_age_days === null ? 'up' : c.to_age_days}d`),
@@ -271,6 +278,7 @@ if (!R) {
       h('div', {}, 'fewer peers, and it is weighed against ', h('b', {}, `${model.min_peers} global ones`), ', held within ', h('b', {}, `${model.peer_bound}×`), ' of that median;'),
       h('div', {}, h('b', {}, 'growth'), ` = 1 + (7d − market's 7d) × ${model.growth_weight}, clamped to ${model.growth_floor}..${model.growth_cap};`),
       h('div', {}, h('b', {}, 'seasoning'), ` = ${model.seasoning_floor} + ${(1 - model.seasoning_floor).toFixed(1)} × min(age, ${model.seasoning_days}) / ${model.seasoning_days};`),
+      h('div', {}, h('b', {}, 'middle half'), ' = its peers\' lower and upper quartile, run through the same chain: the band under every value;'),
       h('div', {}, h('em', {}, 'implied'), ' = TVL × multiple × growth × seasoning, rounded half up to the dollar.'));
 
     const constants = h('dl', { class: 'constants' },
