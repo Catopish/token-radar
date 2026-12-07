@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar — pre-token protocols, ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="masthead">
+  <a class="wordmark" href="#/board">
+    <span class="mark" aria-hidden="true"></span>
+    <span class="word">Token<span class="word-thin">Radar</span></span>
+  </a>
+  <p class="strap">Protocols with no token yet, ranked by what their record says a token would be worth — and how to farm each one.</p>
+  <p class="snapshot" id="snapshot"></p>
+</header>
+<nav class="modes" id="modes" aria-label="Views"></nav>
+<main id="view" tabindex="-1"></main>
+<footer class="colophon">
+  <p>Every figure here comes from one sealed snapshot and one model. Nothing is fetched: the page is read from disk, beside the data it draws.</p>
+  <p id="colophon"></p>
+</footer>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

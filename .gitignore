@@ -1,0 +1,5 @@
+# Local run output, dependencies and editor noise never enter the entry.
+out/
+node_modules/
+*.log
+.DS_Store

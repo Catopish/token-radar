@@ -1,0 +1,118 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { listedAt, many, protocol, snapshot } from './fixtures.ts';
+import { buildBoard, buildRadar } from '../lib/model.ts';
+import { boardIssue, dataScript, boardFile } from '../lib/output.ts';
+import type { BoardRow } from '../lib/model.ts';
+
+// A board big enough for the gate: 40 watchlist protocols, 80 below the floor, every shape of record.
+function bigSnapshot() {
+  const watch = many(40, (i) => protocol(`w-${i}`, { tvl_usd: 60_000_000 + i * 7_000_000, listed_at: listedAt(200 + i * 9) }));
+  const below = many(80, (i) => protocol(`b-${i}`, { tvl_usd: 6_000_000 + i * 400_000, listed_at: listedAt(30 + i * 5) }));
+  return snapshot([...watch, ...below], { watchlist: watch.map((p) => p.slug) });
+}
+
+const copy = (rows: BoardRow[]): BoardRow[] => structuredClone(rows);
+
+test('boardIssue: a board the model writes passes the gate, with every watchlist slug covered', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  assert.equal(boardIssue(board, snap), null);
+  assert.ok(board.length >= 100);
+  assert.deepEqual(snap.watchlist.every((s) => board.some((r) => r.slug === s)), true);
+});
+
+test('boardIssue: ranks must be exactly 1..n once each', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  const gap = copy(board);
+  gap[2]!.rank = 3;
+  gap[3]!.rank = 5;
+  assert.match(boardIssue(gap, snap) ?? '', /rank/);
+  const twice = copy(board);
+  twice[1]!.rank = 1;
+  assert.match(boardIssue(twice, snap) ?? '', /rank/);
+});
+
+test('boardIssue: implied value must fall as rank rises, and not be all one value', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  const rise = copy(board);
+  rise[1]!.implied_value_usd = rise[0]!.implied_value_usd + 1;
+  assert.match(boardIssue(rise, snap) ?? '', /rank 2|does not fall/);
+  const flat = copy(board).map((r) => ({ ...r, implied_value_usd: 7 }));
+  assert.match(boardIssue(flat, snap) ?? '', /same/);
+});
+
+test('boardIssue: every row needs a positive whole value the gate can read, and a slug the snapshot lists', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  for (const bad of [0, -5, 1.5, Number.MAX_SAFE_INTEGER, 100_000_000_000_001]) {
+    const rows = copy(board);
+    rows[0]!.implied_value_usd = bad;
+    assert.match(boardIssue(rows, snap) ?? '', /implied_value_usd/, `value ${bad} was accepted`);
+  }
+  const invented = copy(board);
+  invented[0]!.slug = 'not-in-the-snapshot';
+  assert.match(boardIssue(invented, snap) ?? '', /slug/);
+  const nameless = copy(board);
+  nameless[0]!.name = '';
+  assert.match(boardIssue(nameless, snap) ?? '', /name/);
+});
+
+test('boardIssue: a row needs 3 to 12 farm steps, each 20 to 600 characters once trimmed', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  const tooFew = copy(board);
+  tooFew[0]!.farm_steps = tooFew[0]!.farm_steps.slice(0, 2);
+  assert.match(boardIssue(tooFew, snap) ?? '', /farm_steps/);
+  const tooMany = copy(board);
+  tooMany[0]!.farm_steps = [...Array(13)].map((_, i) => `Step ${i}: do the thing that the protocol counts.`);
+  assert.match(boardIssue(tooMany, snap) ?? '', /farm_steps/);
+  const short = copy(board);
+  short[0]!.farm_steps = ['too short', 'Also too short.', 'A third step that is still too short.'];
+  assert.match(boardIssue(short, snap) ?? '', /farm_steps/);
+  const padded = copy(board);
+  padded[0]!.farm_steps = board[0]!.farm_steps.map((s) => `  ${s}  `);
+  assert.equal(boardIssue(padded, snap), null, 'padding is trimmed before the length is read');
+});
+
+test('boardIssue: the whole watchlist must appear, and a board of fewer than 100 rows is refused', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  const missing = copy(board).filter((r) => r.slug !== snap.watchlist[0]);
+  missing.forEach((r, i) => (r.rank = i + 1));
+  assert.match(boardIssue(missing, snap) ?? '', /watchlist/);
+  const small = buildBoard(snapshot([protocol('only')]));
+  assert.match(boardIssue(small, snap) ?? '', /100/);
+});
+
+test('boardFile: carries the model version, the snapshot it read and the rows, ranks in order', () => {
+  const snap = bigSnapshot();
+  const board = buildBoard(snap);
+  const file = boardFile(board, snap);
+  assert.equal(file.rows.length, board.length);
+  assert.equal(file.as_of, snap.as_of);
+  assert.equal(file.rows[0]!.rank, 1);
+  assert.ok(typeof file.model_version === 'string' && file.model_version.length > 0);
+  assert.ok(file.floor_usd > 0);
+});
+
+test('dataScript: one assignment the page can read, holding the board, the live set, the set-aside set and the model', () => {
+  const snap = bigSnapshot();
+  const radar = buildRadar(snap);
+  const script = dataScript(radar, snap);
+  assert.match(script, /^window\.RADAR = \{/);
+  assert.match(script, /\};\n$/);
+  const payload = JSON.parse(script.slice('window.RADAR = '.length, -2));
+  assert.equal(payload.board.length, radar.board.length);
+  assert.equal(payload.board[0].rank, 1);
+  assert.equal(payload.board[0].farm_steps.length, 8);
+  assert.equal(payload.live.length, radar.live.length);
+  assert.equal(payload.set_aside.length, radar.setAside.length);
+  assert.equal(payload.calibration.global_multiple, radar.calibration.global_multiple);
+  assert.equal(payload.calibration.categories.length, radar.calibration.categories.length);
+  assert.equal(payload.snapshot.protocol_count, snap.protocols.length);
+  assert.equal(payload.snapshot.watchlist_count, snap.watchlist.length);
+  assert.ok(!script.includes('undefined'), 'no undefined reaches the page');
+});
