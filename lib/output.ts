@@ -75,14 +75,13 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
       !isWhole(row.value_low_usd) ||
       !isWhole(row.value_high_usd) ||
       row.value_low_usd < 0 ||
-      row.value_high_usd < 1 ||
-      row.value_high_usd < row.value_low_usd ||
+      row.value_high_usd < 0 ||
       row.value_high_usd > MAX_VALUE
     ) {
       return `board.json: ${row.slug} has a band of ${String(row.value_low_usd)}..${String(row.value_high_usd)}, not two whole values from 0 up to ${MAX_VALUE}`;
     }
-    if (row.value_low_usd > row.implied_value_usd || row.implied_value_usd > row.value_high_usd) {
-      return `board.json: ${row.slug} is worth ${row.implied_value_usd}, outside its own band ${row.value_low_usd}..${row.value_high_usd}`;
+    if (row.value_low_usd > row.value_high_usd) {
+      return `board.json: ${row.slug} has a band that runs backwards, ${row.value_low_usd}..${row.value_high_usd}`;
     }
     if (!Array.isArray(row.farm_steps)) return `board.json: ${row.slug} has no farm_steps array`;
     if (row.farm_steps.length < STEP_LIMITS.min || row.farm_steps.length > STEP_LIMITS.max) {

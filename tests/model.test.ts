@@ -296,10 +296,28 @@ test('buildBoard: every number on the row is round or cut to four decimals, so t
   );
   for (const row of buildBoard(snapshot(rows))) {
     assert.equal(JSON.parse(JSON.stringify(row)).implied_value_usd, row.implied_value_usd);
-    for (const key of ['peer_multiple', 'growth_multiplier', 'seasoning'] as const) {
+    for (const key of ['peer_multiple', 'peer_median', 'growth_multiplier', 'seasoning'] as const) {
       assert.ok(cut4(row.model[key]), `${row.slug} ${key} ${row.model[key]}`);
     }
   }
+});
+
+test('calibrate: a record reporting no market cap is not a peer, and its row shows none', () => {
+  const snap = snapshot([
+    ...many(5, (i) => protocol(`p-${i}`, { category: 'Dexs', tvl_usd: 100, mcap_usd: 20 + i, symbol: `P${i}` })),
+    protocol('zero', { category: 'Dexs', tvl_usd: 100, mcap_usd: 0, symbol: 'Z' }),
+    protocol('negative', { category: 'Dexs', tvl_usd: 100, mcap_usd: -1, symbol: 'N' }),
+  ]);
+  const cal = calibrate(snap);
+  // A 0x and a -0.01x multiple would be in the peer set if the records were taken at face value.
+  assert.equal(cal.categoryOf('Dexs').peers, 5);
+  assert.ok(cal.categoryOf('Dexs').low > 0, `a missing cap reached the band: ${cal.categoryOf('Dexs').low}`);
+  const radar = buildRadar(snap);
+  const zero = radar.live.find((r) => r.slug === 'zero')!;
+  const negative = radar.live.find((r) => r.slug === 'negative')!;
+  assert.equal(zero.mcap_usd, null);
+  assert.equal(negative.mcap_usd, null);
+  assert.equal(radar.live.find((r) => r.slug === 'p-0')!.mcap_usd, 20);
 });
 
 test("calibrate: every peer group carries the middle half of its multiples, and a thin category reads the market's", () => {
@@ -323,7 +341,7 @@ test("calibrate: every peer group carries the middle half of its multiples, and 
   assert.ok(cut4(market.low) && cut4(market.high));
 });
 
-test('calibrate: where the market pulls a category past its own peers, the band reaches the multiple it was read at', () => {
+test('calibrate: the band is the peers\' own spread, even where the market pulls the multiple out of it', () => {
   const snap = snapshot([
     protocol('t-1', { category: 'Thin', tvl_usd: 100, mcap_usd: 10, symbol: 'T1' }),
     protocol('t-2', { category: 'Thin', tvl_usd: 100, mcap_usd: 11, symbol: 'T2' }),
@@ -332,10 +350,10 @@ test('calibrate: where the market pulls a category past its own peers, the band 
   ]);
   const cal = calibrate(snap);
   const thin = cal.categoryOf('Thin');
-  assert.ok(thin.multiple > 0.12, `the market pulled the multiple past its own peers: ${thin.multiple}`);
-  assert.ok(thin.low <= thin.multiple && thin.multiple <= thin.high);
+  // The three peers trade at 0.10x, 0.11x and 0.12x, so that is the band: it is not widened to hold the reading.
   near(thin.low, 0.1);
-  near(thin.high, thin.multiple);
+  near(thin.high, 0.12);
+  assert.ok(thin.multiple > thin.high, `${thin.multiple} should sit above ${thin.high}`);
 });
 
 test('impliedValue: a row carries the value at both ends of its peer band, through the same chain, in whole dollars', () => {
@@ -352,8 +370,8 @@ test('impliedValue: a row carries the value at both ends of its peer band, throu
   assert.equal(v.peer_low, cat.low);
   assert.equal(v.peer_high, cat.high);
   assert.equal(v.value_low_usd, at(cat.low));
-  assert.equal(v.value_high_usd, Math.max(v.implied_value_usd, at(cat.high)));
-  assert.ok(v.value_low_usd <= v.implied_value_usd && v.implied_value_usd <= v.value_high_usd);
+  assert.equal(v.value_high_usd, at(cat.high));
+  assert.ok(v.value_low_usd <= v.value_high_usd);
   for (const n of [v.value_low_usd, v.value_high_usd]) assert.ok(Number.isSafeInteger(n) && n >= 0 && n <= 1e14);
 });
 
@@ -365,9 +383,8 @@ test('buildBoard: every row carries its band, and with no peers to range against
     ]),
   );
   for (const row of banded) {
-    assert.ok(row.value_low_usd >= 0 && row.value_low_usd <= row.implied_value_usd, `${row.slug} ${row.value_low_usd} ${row.implied_value_usd}`);
-    assert.ok(row.implied_value_usd <= row.value_high_usd && row.value_high_usd <= 1e14);
-    assert.ok(row.model.peer_low <= row.model.peer_multiple && row.model.peer_multiple <= row.model.peer_high);
+    assert.ok(row.value_low_usd >= 0 && row.value_low_usd <= row.value_high_usd, `${row.slug} ${row.value_low_usd} ${row.value_high_usd}`);
+    assert.ok(row.value_high_usd <= 1e14);
     assert.ok(cut4(row.model.peer_low) && cut4(row.model.peer_high));
   }
   const lonely = buildBoard(snapshot(many(30, (i) => protocol(`s-${i}`, { tvl_usd: 60_000_000 + i * 1_000_000 }))));

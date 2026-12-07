@@ -27,9 +27,12 @@ beside it.
 | `screenshots/` | four states of that page, 1440×900 |
 | `dossier.json` | the dossier: the page's source as text, and the screenshots |
 
-Before writing, `main.ts` runs every gate the sealed scorer runs — rank continuity, descending
-integers, farm steps of 3 to 12, watchlist coverage, screenshot shape and size, the text and dossier
-byte budgets, and no network in the page — and refuses with the reason instead of shipping a bad build.
+Every gate the sealed scorer runs is run here first — rank continuity, descending integers, farm steps
+within the dossier's 3 to 12, watchlist coverage, screenshot shape and size, the text and dashboard byte
+budgets, and no network address in the page — and a build that fails one refuses with the reason, before
+anything is copied into `--output`. The board, the page and the screenshots are all checked from their
+sources, then written; the dossier is built from those files afterwards, because the scorer rebuilds it
+byte for byte, and a dossier over its cap refuses the run and names what broke it.
 
 ## The model
 
@@ -41,17 +44,26 @@ implied = TVL × multiple × growth × seasoning
 ```
 
 **`multiple` — what the market pays per dollar of TVL.** Take every token-bearing protocol in the
-snapshot, compute market cap / TVL, and take the median within the protocol's category — 101 peers
-across the 11 of the snapshot's 53 categories that clear the three-peer bar. A category with fewer than
-three peers is too thin to read alone, so its median is weighed against the whole market's and held
-within 5× of it. This is the only figure a protocol inherits from others, and the page prints each
-category's median beside the multiple it actually used, so any row's number can be recomputed by hand.
+snapshot, compute market cap / TVL, and take the median within the protocol's category — 92 peers, 67 of
+them in the 10 of the snapshot's 53 categories that clear the three-peer bar. A category with fewer than
+three peers is too thin to read alone, so its median is weighed against the whole market's.
 
-The **middle half** of those peers — their lower and upper quartile — sits beside the median, and every
-row carries that band run through its own chain, as `value_low_usd`..`value_high_usd` in `board.json`.
-It is the one place the model states how much the reading depends on which peers it was read against:
-across this snapshot the middle half of a category spans 0.03× to 1.00× of TVL, an order of magnitude,
-which is why the median is the level a row is read at and no single peer's multiple is.
+The multiple a row is *read at* is not the category median. It is the median pulled back toward the
+market's by three peers' worth of doubt — `(n·median + 3·global) / (n + 3)`, held within 5× of the
+global median first — so a five-peer category sits three-eighths of the way back to the market and a
+fourteen-peer category a sixth. All 10 read multiples differ from their medians; the page prints both
+columns, so a row's number can be recomputed by hand. Exchanges, wrappers and versioned copies are left
+out (they are not a protocol's own token), and a record reporting a market cap of zero or less is a gap
+in the data, not a valuation, so it is not a peer.
+
+The **middle half** of those peers — their lower and upper quartile, `peer_low`..`peer_high` on the row —
+is the band every row carries in dollars as `value_low_usd`..`value_high_usd`: the peers' own spread run
+through that row's growth and seasoning. It is never widened to hold the reading, which is why it says
+what it says. The whole market's middle half runs 0.05× to 1.04× of TVL, and within a category it runs
+from 5.5× (Basis Trading) to 48× (Privacy): protocols of one kind genuinely span an order of magnitude, so
+the median is a level, not a price. For a category of exactly three peers the quartiles sit on the two
+outer ones, and the band is their whole range. All 198 readings land inside their own band, and every band
+end is whole dollars like the value.
 
 **`growth` — how the record is moving against the market.** The 7-day change minus the market's median
 7-day change (−8.2% on this snapshot), at half weight, clamped to −50%..+100%. A protocol that held
@@ -60,36 +72,49 @@ rewarded for being large.
 
 **`seasoning` — how much of the record there is to trust.** A listing earns full weight at 365 days and
 never less than 50%. This is a haircut on young listings, not a premium for old ones, because the
-snapshot shows no premium to pay: market cap per dollar of TVL does not rise with age (median 0.17 for
-listings over two years, 0.36 for the one-to-two-year cohort, 0.07 for the three token-bearing listings
-under six months), and the newest records are the most volatile (median |7-day change| 14.4% under six
-months against 10.1% over two years). Age is evidence of a live record, so it can earn back the
-haircut; it is not itself a reason to pay more.
+snapshot shows no premium to pay: among the 88 token-bearing records that report both a market cap and a
+listing date, the 63 older than two years trade at a median 0.19× of TVL, the 22 in their second year at
+0.36×, and the 3 under six months at 0.07×. Age is not itself a reason to pay more. The three youngest
+did move furthest over the week (14.4% median |7-day change| against 10.1%), but three records are not a
+pattern, so the haircut rests on the record that is missing, not on that figure.
 
 Two further checks the model makes explicit rather than hiding:
 
-- **TVL twins.** 23 rows share their TVL with another row to within a tenth of a per cent (Steakhouse
-  Financial and Sentora Curator sit 0.13% apart). One position may be counted twice upstream; the board
-  keeps both rows and tags them, so the value is read once, knowingly.
-- **The floor is not a cutoff.** The watchlist starts at $50M TVL; the board ranks every pre-token
-  protocol the rule keeps, including the 158 under that floor, and tags them. The list bounds the
-  watchlist, not what an analyst can see.
+- **TVL twins.** 23 rows share their TVL with another row to within a tenth of a per cent (Circle Gateway
+  and Reti Pooling sit 0.086% apart). One position may be counted twice upstream; the board keeps both
+  rows and tags them, so the value is read once, knowingly.
+- **The floor is not a cutoff.** The watchlist starts at $50M TVL. The board ranks every pre-token
+  protocol the rule keeps — 198 of them: the 40 watchlist slugs, 138 more under the floor, and 20 above
+  it that the list does not name — and tags the under-floor ones. The list bounds the watchlist, not
+  what an analyst can see.
 
-`model_version` is `peer-radar-1`. Every intermediate figure — the category median, the multiple read,
-the middle half, the growth multiple, the seasoning — is written into `board.json` and shown on each
-row's page, so the board can be reproduced from the model and the snapshot alone.
+`model_version` is `peer-radar-1`. Every intermediate figure — the category's median, the multiple read,
+the peers' middle half, the growth multiple, the seasoning — is written into each row's `model` object
+and shown on the row's page, so the board can be reproduced from the model and the snapshot alone.
 
-`tests/` covers the reader, the model, the farm plans and the gate checks (53 tests, `node --test
+## What this is not
+
+The score has no outcome variable. The snapshot never shows a pre-token protocol after it launches, so
+"what a token would be worth" is the peers' price for its kind applied to its record — a hypothesis, not
+a measurement, and the page says so on every row. Two limits follow from that and are worth stating
+plainly: 102 of the 198 rows read the whole market's one multiple, and the rank order is almost entirely
+TVL's (Spearman 0.97 between rank and TVL). The board is a triage: it says which records are large,
+moving and old enough to look at, and what the market pays for that kind of record. It does not say which
+one launches, or at what price.
+
+`tests/` covers the reader, the model, the farm plans and the gate checks (54 tests, `node --test
 tests/`). `tests/entry.test.ts` runs the entry as the scorer does — twice, on one fixture, under a zero
 umask — and compares every output file byte for byte. `scripts/repro.mjs` is the same check against any
 snapshot, printed as a sha256 manifest: on the sealed one, ten files, the same bytes in both runs.
 
 ## The farm plan
 
-Each row carries 3 to 12 steps built from that protocol's own record: what to do, where (its chains),
-with how much (scaled to its TVL), for how long (its age), and what it costs in gas and time. The
-steps name the real path — deposit into the vault's own contract, claim, verify the position, watch the
-exit — rather than generic advice like "provide liquidity".
+Each row carries eight steps: six built from that protocol's own record — what to do in its category,
+where (its chains, in order), with how much (a position scaled to its TVL), for how long (its age), at
+what gas (that chain's cost) — and two the same on every row, open a wallet that holds only this farm and
+keep a log of it. The steps name the real path (the vault or strategy, the weekly qualifying action, the
+claim from the protocol's own site) rather than "provide liquidity"; they do not name a contract address,
+because the snapshot carries none.
 
 ## The page
 

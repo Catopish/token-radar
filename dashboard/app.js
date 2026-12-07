@@ -211,12 +211,18 @@ if (!R) {
       line('Seasoning', `${age(row.age_days)} listed, × ${m.seasoning.toFixed(4)}`, usd(row.implied_value_usd),
         `A listing earns full weight at ${model.seasoning_days} days: it holds ${Math.round(m.seasoning * 100)}% of it, never under ${Math.round(model.seasoning_floor * 100)}%.`, true));
 
-    // The band the reading sits in: the middle half of the peers, in the model's own unit.
+    // The band the reading sits in: the middle half of the peers, and the median it is read from.
     const band = h('p', { class: 'note' },
       h('b', {}, 'Middle half: '),
       m.peer_low === m.peer_high
-        ? 'no peer spread to range against, so the reading is the multiple its peers give.'
-        : `the ${whole(m.peer_count)} peers it is read with trade between ${mlt(m.peer_low)} and ${mlt(m.peer_high)} of TVL; the row is read at the ${mlt(m.peer_multiple)} their median gives.`);
+        ? 'its peers all trade at the same multiple, so there is no spread to show.'
+        : m.peer_median === m.peer_multiple
+          ? `the ${whole(m.peer_count)} peers it is read with trade between ${mlt(m.peer_low)} and ${mlt(m.peer_high)} of TVL, and their median ${mlt(m.peer_median)} is the multiple this row is read at.`
+          : `the ${whole(m.peer_count)} peers it is read with trade between ${mlt(m.peer_low)} and ${mlt(m.peer_high)} of TVL; their median ${mlt(m.peer_median)} is the ${mlt(m.peer_multiple)} this row is read at once it is weighed against the market.`);
+
+    const caveat = h('p', { class: 'note' },
+      h('b', {}, 'A hypothesis: '),
+      'the market\'s price for its kind, applied to its record. No pre-token protocol in this snapshot has launched, so nothing on this page is measured against an outcome.');
 
     const entry = (k, v, missing) => h('div', {}, h('dt', {}, k), h('dd', { class: missing ? 'none' : null }, v));
     const record = h('dl', { class: 'record' },
@@ -247,7 +253,7 @@ if (!R) {
         h('p', { class: 'detail-meta' }, `#${row.rank} · ${row.category ?? 'unfiled'} · `, h('span', { class: 'chain' }, row.chains.join(' · ') || 'no chain'), ` · listed ${row.listed_at ?? 'unknown'} · ${age(row.age_days)} old`)),
       h('div', { class: 'detail-grid' },
         h('div', {},
-          h('div', { class: 'panel' }, h('h2', {}, 'The arithmetic ', h('b', {}, 'TVL × multiple × growth × seasoning')), ledger, band),
+          h('div', { class: 'panel' }, h('h2', {}, 'The arithmetic ', h('b', {}, 'TVL × multiple × growth × seasoning')), ledger, band, caveat),
           h('div', { class: 'panel', style: 'margin-top:14px' }, h('h2', {}, 'What the record says ', h('b', {}, 'no token in any of three fields')), record, ...notes)),
         h('div', { class: 'panel' }, h('h2', {}, 'How to farm it ', h('b', {}, `${row.farm_steps.length} steps, then hold`)), plan)),
     );
@@ -278,7 +284,7 @@ if (!R) {
       h('div', {}, 'fewer peers, and it is weighed against ', h('b', {}, `${model.min_peers} global ones`), ', held within ', h('b', {}, `${model.peer_bound}×`), ' of that median;'),
       h('div', {}, h('b', {}, 'growth'), ` = 1 + (7d − market's 7d) × ${model.growth_weight}, clamped to ${model.growth_floor}..${model.growth_cap};`),
       h('div', {}, h('b', {}, 'seasoning'), ` = ${model.seasoning_floor} + ${(1 - model.seasoning_floor).toFixed(1)} × min(age, ${model.seasoning_days}) / ${model.seasoning_days};`),
-      h('div', {}, h('b', {}, 'middle half'), ' = its peers\' lower and upper quartile, run through the same chain: the band under every value;'),
+      h('div', {}, h('b', {}, 'middle half'), ' = its peers\' lower and upper quartile, run through the same chain: the band beside every value. Three peers put the quartiles at the two outer ones;'),
       h('div', {}, h('em', {}, 'implied'), ' = TVL × multiple × growth × seasoning, rounded half up to the dollar.'));
 
     const constants = h('dl', { class: 'constants' },
@@ -320,7 +326,7 @@ if (!R) {
       h('td', { class: `num ${dirClass(r.change_7d)}` }, pct(r.change_7d)))));
     return h('div', {},
       h('div', { class: 'view-head' }, h('h1', {}, 'Already trading'), h('span', { class: 'count' }, `${whole(R.live.length)} protocols`)),
-      h('p', { class: 'view-sub' }, 'Token-bearing records, by market cap: these set the multiples, and none of them is on the board. Exchanges are left out, since their token is the exchange\'s, not a protocol\'s.'),
+      h('p', { class: 'view-sub' }, `Token-bearing records, by market cap: the pool the ${whole(R.calibration.peer_count)} peers are drawn from — those reporting a market cap, less the exchanges and wrappers the model leaves out. None of them is on the board.`),
       h('div', { class: 'board' }, h('table', { class: 'rows' }, head, body)));
   }
 

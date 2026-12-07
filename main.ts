@@ -97,26 +97,24 @@ const issue = boardIssue(radar.board, snapshot);
 if (issue !== null) fail(`the model wrote a board the gate refuses: ${issue}`);
 
 makeDir(out);
-writeAt(join(out, 'board.json'), `${JSON.stringify(boardFile(radar.board, snapshot), null, 1)}\n`);
-writeAt(join(out, 'data.js'), dataScript(radar, snapshot));
 
-/** Every regular file in `from`, dotfiles skipped, copied into `to`; the names it copied. */
-function copyFiles(from: string, to: string): string[] {
-  if (!existsSync(from) || !statSync(from).isDirectory()) return [];
-  makeDir(to);
-  const copied: string[] = [];
-  for (const name of readdirSync(from).sort()) {
-    if (name.startsWith('.')) continue;
-    const path = join(from, name);
-    if (!statSync(path).isFile()) continue;
-    copyAt(path, join(to, name));
-    copied.push(name);
-  }
-  return copied;
+/** Every regular file in `dir`, dotfiles skipped. */
+function listFiles(dir: string): string[] {
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
+  return readdirSync(dir).filter((name) => !name.startsWith('.') && statSync(join(dir, name)).isFile()).sort();
 }
 
-// The page: its three source files, and no address a browser would have to fetch.
-const dashboard = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
+/** Those files, copied into `to`; the names it copied. */
+function copyFiles(from: string, to: string): string[] {
+  const names = listFiles(from);
+  makeDir(to);
+  for (const name of names) copyAt(join(from, name), join(to, name));
+  return names;
+}
+
+// The page: its three source files, and no address a browser would have to fetch. Checked before it is
+// copied, so a page that fails a rule never reaches the output directory.
+const dashboard = listFiles(join(here, 'dashboard'));
 if (!dashboard.includes('index.html')) fail('dashboard/ holds no index.html');
 if (!dashboard.some((n) => n.endsWith('.css')) || !dashboard.some((n) => n.endsWith('.js'))) {
   fail('dashboard/ needs at least one .css and one .js file beside index.html');
@@ -137,12 +135,12 @@ function pngSize(bytes: Buffer): { width: number; height: number } | null {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
-const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
+const shots = listFiles(join(here, 'screenshots'));
 if (shots.length < 3) fail(`screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view`);
 if (shots.length > SHOT_CAPS.max) fail(`screenshots/ holds ${shots.length} images, over the ${SHOT_CAPS.max} a dossier keeps`);
 for (const name of shots) {
   if (!IMAGE_NAME.test(name)) fail(`screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters`);
-  const bytes = readFileSync(join(out, 'screenshots', name));
+  const bytes = readFileSync(join(here, 'screenshots', name));
   if (bytes.length > SHOT_CAPS.max_bytes) fail(`screenshots/${name} is ${bytes.length} bytes, over the ${SHOT_CAPS.max_bytes} a dossier reads`);
   const size = pngSize(bytes);
   if (size === null) {
@@ -156,7 +154,14 @@ for (const name of shots) {
   }
 }
 
-// The dossier last, from the files just written: the scorer rebuilds it and compares bytes.
+// Every input has now passed its checks: the first byte reaches the output directory here.
+writeAt(join(out, 'board.json'), `${JSON.stringify(boardFile(radar.board, snapshot), null, 1)}\n`);
+writeAt(join(out, 'data.js'), dataScript(radar, snapshot));
+copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
+copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
+
+// The dossier last, from the files just written: the scorer rebuilds it and compares bytes. A dossier over
+// its cap refuses the run, and says so, after the rest of the output stands.
 let dossier: Buffer;
 try {
   dossier = buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: { max: SHOT_CAPS.max, max_bytes: SHOT_CAPS.max_bytes }, dashboard: DASH_CAPS });
@@ -167,11 +172,15 @@ try {
 if (dossier.length > DOSSIER_CAP) fail(`the dossier is ${dossier.length} bytes, over the ${DOSSIER_CAP} a dossier may be`);
 writeAt(join(out, 'dossier.json'), dossier);
 
-const above = radar.board.filter((r) => r.on_watchlist).length;
+const onList = radar.board.filter((r) => r.on_watchlist).length;
+// The floor is $50M of TVL, not "everything the watchlist does not name": twenty rows clear it and stay off the list.
+const under = radar.board.filter((r) => r.tvl_usd < snapshot.floor_usd).length;
+const offListAbove = radar.board.length - onList - under;
 const twin = radar.board.filter((r) => r.tvl_twins.length > 0).length;
 process.stdout.write(
   `token radar ${MODEL_VERSION}: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ` +
-    `${radar.board.length} on the board (${above} from the watchlist, ${radar.board.length - above} found below its floor), ` +
+    `${radar.board.length} on the board (${onList} from the watchlist, ${under} under the $${Math.round(snapshot.floor_usd / 1e6)}M floor, ` +
+    `${offListAbove} above it and off the list), ` +
     `${radar.live.length} already trading, ${radar.setAside.length} set aside, ${twin} carrying a TVL twin\n` +
     `token radar: wrote board.json, data.js, dashboard/ (${dashboard.length} files), screenshots/ (${shots.length} images, ` +
     `${Math.round(shots.reduce((n, s) => n + statSync(join(out, 'screenshots', s)).size, 0) / 1024)} KiB) and dossier.json (${Math.round(dossier.length / 1024)} KiB)\n`,

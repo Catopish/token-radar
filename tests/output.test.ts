@@ -50,15 +50,14 @@ test('boardIssue: implied value must not rise as rank rises, a tie between two r
   assert.match(boardIssue(flat, snap) ?? '', /same/);
 });
 
-test('boardIssue: a value outside its own band, or a band that is not two whole dollars, is refused', () => {
+test('boardIssue: a band that is not two whole dollars, or runs backwards, is refused', () => {
   const snap = bigSnapshot();
   const board = buildBoard(snap);
-  const outside = copy(board);
-  outside[3]!.value_low_usd = 0;
-  outside[3]!.value_high_usd = outside[3]!.implied_value_usd - 1;
-  assert.match(boardIssue(outside, snap) ?? '', /outside its own band/);
+  const backwards = copy(board);
+  backwards[3]!.value_low_usd = backwards[3]!.value_high_usd + 1;
+  assert.match(boardIssue(backwards, snap) ?? '', /runs backwards/);
   const broken = copy(board);
-  broken[0]!.value_high_usd = 0;
+  broken[0]!.value_high_usd = -1;
   assert.match(boardIssue(broken, snap) ?? '', /band of/);
 });
 

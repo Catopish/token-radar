@@ -64,6 +64,10 @@ export const COHORT_YOUNG_DAYS = 90;
  */
 export const TWIN_GAP = 0.001;
 
+/** The market cap a record reports, or null when it reports none: zero and below are a gap in the data,
+ *  not a valuation, and treating them as one lets a missing figure drag every median toward zero. */
+const reportedMcap = (p: SnapshotProtocol): number | null => (p.mcap_usd !== null && p.mcap_usd > 0 ? p.mcap_usd : null);
+
 /** Whether a protocol's record carries no token at all. */
 export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
@@ -190,6 +194,7 @@ export interface Calibration {
 /** The model's inputs for one row: every figure the page shows beside the value it recomputes. */
 export interface ModelInputs {
   peer_multiple: number;
+  peer_median: number;
   peer_count: number;
   peer_low: number;
   peer_high: number;
@@ -215,8 +220,11 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL): Ca
     const age = ageDays(snapshot.as_of, p.listed_at);
     if (p.change_7d !== null) changes.push(p.change_7d);
     if (isRankable(p) && age !== null) preTokenAges.push(age);
-    if (isPreToken(p) || !inUniverse(p) || p.mcap_usd === null || !(p.tvl_usd > 0)) continue;
-    const ratio = p.mcap_usd / p.tvl_usd;
+    // A market cap of zero or below is a record that reports no valuation, not one worth nothing: it
+    // would enter the peer set as a 0× multiple and drag every median down, so it is not a peer.
+    const mcap = reportedMcap(p);
+    if (isPreToken(p) || !inUniverse(p) || mcap === null || !(p.tvl_usd > 0)) continue;
+    const ratio = mcap / p.tvl_usd;
     if (!Number.isFinite(ratio) || ratio < 0) continue;
     every.push(ratio);
     const key = p.category ?? '';
@@ -241,9 +249,9 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL): Ca
       // peers of the global one: with three peers it sits halfway to the global, and each further peer moves it closer.
       const n = g.ratios.length;
       const multiple = round4((n * held + model.min_peers * global_multiple) / (n + model.min_peers));
-      // The middle half of the peers, reaching the multiple itself where the market's weight pulled it past them.
+      // The middle half of the peers, as it is: the band the peers span, not a band drawn around the reading.
       const { low, high } = quartiles(g.ratios);
-      return { category: g.category, peers: n, median: round4(m), multiple, low: round4(Math.min(low, multiple)), high: round4(Math.max(high, multiple)) };
+      return { category: g.category, peers: n, median: round4(m), multiple, low: round4(low), high: round4(high) };
     });
   const global_quartiles = every.length > 0 ? quartiles(every) : { low: FALLBACK_MULTIPLE, high: FALLBACK_MULTIPLE };
   const globalGroup: CategoryMultiple = {
@@ -251,8 +259,8 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL): Ca
     peers: every.length,
     median: global_multiple,
     multiple: global_multiple,
-    low: round4(Math.min(global_quartiles.low, global_multiple)),
-    high: round4(Math.max(global_quartiles.high, global_multiple)),
+    low: round4(global_quartiles.low),
+    high: round4(global_quartiles.high),
   };
 
   const ages = new Map<string, number | null>();
@@ -339,6 +347,7 @@ export function modelInputs(p: SnapshotProtocol, asOf: string, cal: Calibration,
   const base = roundHalfUp(p.tvl_usd * category.multiple);
   return {
     peer_multiple: category.multiple,
+    peer_median: category.median,
     peer_count: category.peers,
     peer_low: category.low,
     peer_high: category.high,
@@ -372,9 +381,10 @@ export function impliedValue(
   return {
     ...inputs,
     implied_value_usd,
-    // The low end cuts to whole dollars like the rest and may be 0, which says under a dollar, not nothing.
+    // The ends of the band the peers span, cut to whole dollars like the rest: 0 says under a dollar, not nothing.
+    // Both ends follow the peers alone, so a reading the market's weight pulled away can sit outside them.
     value_low_usd: chainAt(inputs.peer_low),
-    value_high_usd: Math.max(implied_value_usd, chainAt(inputs.peer_high)),
+    value_high_usd: chainAt(inputs.peer_high),
   };
 }
 
@@ -476,7 +486,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     chains: p.chains,
     tvl_usd: p.tvl_usd,
     change_7d: p.change_7d,
-    mcap_usd: p.mcap_usd,
+    mcap_usd: reportedMcap(p),
     listed_at: p.listed_at,
     gecko_id: p.gecko_id,
     symbol: p.symbol,
@@ -489,6 +499,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     value_high_usd: v.value_high_usd,
     model: {
       peer_multiple: v.peer_multiple,
+      peer_median: v.peer_median,
       peer_count: v.peer_count,
       peer_low: v.peer_low,
       peer_high: v.peer_high,
@@ -515,10 +526,10 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
       chains: p.chains,
       tvl_usd: p.tvl_usd,
       change_7d: p.change_7d,
-      mcap_usd: p.mcap_usd,
+      mcap_usd: reportedMcap(p),
       symbol: p.symbol,
       gecko_id: p.gecko_id,
-      mcap_to_tvl: p.mcap_usd !== null && p.tvl_usd > 0 ? round4(p.mcap_usd / p.tvl_usd) : null,
+      mcap_to_tvl: reportedMcap(p) !== null && p.tvl_usd > 0 ? round4(reportedMcap(p)! / p.tvl_usd) : null,
     }));
 }
 
