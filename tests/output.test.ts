@@ -22,6 +22,28 @@ test('boardIssue: a board the model writes passes the gate, with every watchlist
   assert.deepEqual(snap.watchlist.every((s) => board.some((r) => r.slug === s)), true);
 });
 
+test('buildBoard: every row carries a deterministic bootstrap rank range without changing point ranks', () => {
+  const base = bigSnapshot();
+  const factors = [0.5, 2, 0.75, 1.3];
+  const peers = many(24, (i) => protocol(`peer-${i}`, {
+    tvl_usd: 30_000_000 + i * 11_000_000,
+    mcap_usd: Math.round((8_000_000 + i * 7_000_000) * factors[i % factors.length]!),
+    symbol: `P${i}`,
+  }));
+  const targets = base.protocols.map((p, i) => ({ ...p, change_7d: -40 + (i % 9) * 10 }));
+  const snap = { ...base, protocols: [...targets, ...peers] };
+  const first = buildBoard(snap);
+  const second = buildBoard(snap);
+  const ranges = first.map((r) => [r.rank_low, r.rank_high]);
+  assert.deepEqual(ranges, second.map((r) => [r.rank_low, r.rank_high]));
+  assert.deepEqual(first.map((r) => r.rank), first.map((_, i) => i + 1));
+  for (const row of first) {
+    assert.ok(Number.isInteger(row.rank_low) && Number.isInteger(row.rank_high));
+    assert.ok(row.rank_low >= 1 && row.rank_low <= row.rank_high && row.rank_high <= first.length);
+  }
+  assert.ok(first.some((r) => r.rank_low < r.rank_high), 'the peer refits move at least one row');
+});
+
 test('boardIssue: ranks must be exactly 1..n once each', () => {
   const snap = bigSnapshot();
   const board = buildBoard(snap);
@@ -162,6 +184,9 @@ test('dataScript: one assignment the page can read, holding the board, the live 
   const payload = JSON.parse(script.slice('window.RADAR = '.length, -2));
   assert.equal(payload.board.length, radar.board.length);
   assert.equal(payload.board[0].rank, 1);
+  assert.equal(payload.board[0].rank_low, radar.board[0].rank_low);
+  assert.equal(payload.board[0].rank_high, radar.board[0].rank_high);
+  assert.deepEqual(payload.rank_bootstrap, { refits: 200, seed: 0x6d2b79f5, lower: 0.05, upper: 0.95 });
   assert.equal(payload.board[0].farm_steps.length, 8);
   assert.equal(payload.live.length, radar.live.length);
   assert.equal(payload.set_aside.length, radar.setAside.length);

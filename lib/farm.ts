@@ -52,9 +52,9 @@ export function capitalFor(tvlUsd: number): number {
   return 50;
 }
 
-/** The stated drop: 5% of implied value split across 2,500 farming wallets, so one wallet's share is 0.002%. */
+/** The assumed airdrop pool: 5% of the row's implied token value. One wallet receives its deposit's
+ *  share of protocol TVL from that pool; there is no assumed wallet count or equal split. */
 export const DROP_SHARE = 0.05;
-export const FARM_WALLETS = 2_500;
 
 /** The capital tied up in a position is charged at 5% a year, pro rata over the hold. */
 export const CAPITAL_APY = 0.05;
@@ -62,7 +62,8 @@ export const CAPITAL_APY = 0.05;
 /** A farm verdict: the stated assumptions, their arithmetic, and the label a reader can act on. */
 export interface FarmEconomics {
   drop_share: number;
-  wallets: number;
+  pool_usd: number;
+  deposit_share: number;
   drop_usd: number;
   chain: string;
   gas_per_tx_usd: number;
@@ -93,7 +94,9 @@ export function farmEconomics(p: FarmEconomicsInput): FarmEconomics {
   const weeks = Math.ceil(hold / 7);
   const chain = p.chains[0] ?? 'Ethereum';
   const gasRate = chainGas(chain);
-  const drop = (p.implied_value_usd * DROP_SHARE) / FARM_WALLETS;
+  const pool = p.implied_value_usd * DROP_SHARE;
+  const depositShare = p.tvl_usd > 0 ? position / p.tvl_usd : 0;
+  const drop = depositShare * pool;
   const gas = 4 * gasRate.per_tx_usd + weeks * gasRate.weekly_usd;
   const capitalCost = position * CAPITAL_APY * (hold / 365);
   const hours = 0.75 + weeks * 0.25 + 0.25;
@@ -102,7 +105,8 @@ export function farmEconomics(p: FarmEconomicsInput): FarmEconomics {
   const verdict = net <= 0 || perHour < 10 ? 'skip' : perHour >= 100 ? 'farm now' : 'marginal';
   return {
     drop_share: DROP_SHARE,
-    wallets: FARM_WALLETS,
+    pool_usd: pool,
+    deposit_share: depositShare,
     drop_usd: drop,
     chain,
     gas_per_tx_usd: gasRate.per_tx_usd,

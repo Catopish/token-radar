@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import type { Snapshot } from './snapshot.ts';
 import type { BoardRow, Calibration, LiveRow, ModelConstants, ModelTerms, ModelValidation, OddsTerms, SetAsideRow } from './model.ts';
-import { MODEL, MODEL_VERSION, TWIN_GAP, calibrationSummary, isPreToken, liveRows, setAsideRows } from './model.ts';
+import { MODEL, MODEL_VERSION, RANK_BOOTSTRAP, TWIN_GAP, calibrationSummary, isPreToken, liveRows, setAsideRows } from './model.ts';
 
 /** The smallest board the gate reads. */
 export const MIN_ROWS = 100;
@@ -164,6 +164,7 @@ export function dataScript(
   const payload = {
     model_version: MODEL_VERSION,
     model,
+    rank_bootstrap: RANK_BOOTSTRAP,
     twin_gap: TWIN_GAP,
     snapshot: {
       as_of: snapshot.as_of,

@@ -72,18 +72,23 @@ it survives its own held-out test.
 
 **Launch odds — the chance the record carries a token.** A separate five-fold held-out logistic fit on
 442 records: `logit(p) = 0.1901 + 0.5782 z(log age) − 0.4771 z(growth)`. Age first lowered held-out log
-loss from 0.6877 to 0.6474; adding growth lowered it to 0.6350; both were kept (Brier 0.220; 55.2% of
-records carry a token). Every row's printed value is its value-if-launched multiplied by that prior, so
-TVL, 7-day growth and listing age all move every row's number.
+loss from 0.6877 to 0.6474; adding growth lowered it to 0.6350; both were kept (Brier 0.220; held-out
+AUC 0.7004; 55.2% of records carry a token). Every row's printed value is its value-if-launched multiplied
+by that prior, so TVL, 7-day growth and listing age all move every row's number.
 
 **The result, stated plainly.** The final value chain misses by ×2.99 on the 92 priced peers, and its
 printed band holds 49% of actual caps. That is worse than ×2: read each value as a rough prior, not a
 price, and read the band as the honest part. The model page prints the kept and rejected terms side by
-side, the flat baseline, the odds log loss and the final miss, so none of this is buried.
+side, the flat baseline, the odds log loss, Brier and AUC, and the final miss, so none of this is buried.
 
 The **middle half** of a row's held-out residuals is its band in dollars, `value_low_usd`..
 `value_high_usd`; it is not widened to hold the reading, and every end is a whole dollar. A record
 reporting a market cap of zero or less is a gap in the data, not a valuation, so it is not a peer.
+
+**Rank ranges** are the 5th–95th percentiles over 200 fixed-seed bootstrap refits. Each refit resamples
+the priced peers with replacement, refits the size curve and reranks the same rows. The board and detail
+page show that range beside the point rank; it describes peer-sampling uncertainty, not a confidence
+interval for the eventual token price.
 
 Two further checks the model makes explicit rather than hiding:
 
@@ -124,6 +129,11 @@ what gas (that chain's cost) — and two the same on every row, open a wallet th
 keep a log of it. The steps name the real path (the vault or strategy, the weekly qualifying action, the
 claim from the protocol's own site) rather than "provide liquidity"; they do not name a contract address,
 because the snapshot carries none.
+
+The expected drop is pro rata: `(deposit / protocol TVL) × airdrop pool`, where the pool is assumed to be
+5% of implied value. There is no fixed wallet count or equal split, multiplier, or time weighting; gas and
+the 5% annual capital cost are subtracted separately. The detail page prints the formula, inputs and
+assumptions beside the verdict.
 
 ## The page
 

@@ -13,6 +13,7 @@ import {
   growthMultiplier,
   impliedValue,
   isRankable,
+  rocAuc,
   seasoningMultiplier,
   tokenStatus,
   validateModel,
@@ -278,6 +279,15 @@ test('buildBoard: the same protocols in another order give the same board and ev
   }
 });
 
+test('rocAuc: scores positive records against negatives, counting a tied score as half a win', () => {
+  const scores = [
+    { score: 0.9, label: 1 }, { score: 0.8, label: 1 }, { score: 0.4, label: 1 },
+    { score: 0.7, label: 0 }, { score: 0.2, label: 0 }, { score: 0.4, label: 0 },
+  ];
+  assert.equal(rocAuc(scores), 0.8333);
+  assert.equal(rocAuc(scores.map((r) => ({ ...r, label: 1 - r.label }))), 0.1667);
+});
+
 test('validateModel: the size curve is tested against the flat multiple, and the odds are scored on their own log loss', () => {
   const peers = many(100, (i) => {
     const tvl = 10_000_000 * (1 + (i % 12)) ** 1.4;
@@ -303,5 +313,7 @@ test('validateModel: the size curve is tested against the flat multiple, and the
   assert.deepEqual(v.odds.tests.map((t) => t.term), ['age', 'age + growth']);
   assert.ok(v.odds.accepted.includes('age'));
   assert.ok(v.odds.final_logloss < v.odds.baseline_logloss);
+  assert.ok(v.odds.auc !== null && v.odds.auc >= 0 && v.odds.auc <= 1);
+  assert.ok(cut4(v.odds.auc!));
   assert.ok(v.miss_factor > 1 && v.coverage >= 0 && v.coverage <= 1);
 });

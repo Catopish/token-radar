@@ -172,7 +172,9 @@ if (!R) {
         'data-rank': row.rank, 'data-slug': row.slug, 'data-implied': row.implied_value_usd,
         'data-low': row.value_low_usd, 'data-high': row.value_high_usd,
         onkeydown: (e) => { if (e.key === 'Enter') location.hash = `#/detail/${row.slug}`; } },
-      h('td', { class: 'rank num' }, row.rank),
+      h('td', { class: 'rank num' },
+        h('span', { class: 'rank-point' }, row.rank),
+        h('small', { class: 'rank-range', title: `5th–95th percentile over ${R.rank_bootstrap.refits} fixed-seed peer refits` }, `${row.rank_low}–${row.rank_high}`)),
       h('td', {},
         h('div', { class: 'proto-name' }, row.name, ...pills(row, filterKey)),
         h('div', { class: 'proto-meta' }, row.category ?? 'unfiled', ' · ', h('span', { class: 'chain' }, row.chains.slice(0, 2).join(', ') || 'no chain'))),
@@ -220,7 +222,7 @@ if (!R) {
 
     const table = h('table', { class: 'rows' },
       h('thead', {}, h('tr', {},
-        h('th', {}, 'Rank'), h('th', {}, 'Protocol'), h('th', { class: 'num' }, 'TVL'),
+        h('th', {}, 'Rank', h('span', { class: 'th-sub' }, `Rank range · ${R.rank_bootstrap.refits} refits`)), h('th', {}, 'Protocol'), h('th', { class: 'num' }, 'TVL'),
         h('th', { class: 'num' }, '7 days'), h('th', { class: 'num' }, 'Listed'),
         h('th', {}, 'Farm'), h('th', { class: 'num' }, 'Implied value'))),
       tbody);
@@ -228,13 +230,13 @@ if (!R) {
     const accounting = accountingBar();
     update();
 
-    return h('div', {},
+    return h('div', { class: 'board-view' },
       h('div', { class: 'view-head' }, h('h1', {}, title), count),
       h('p', { class: 'view-sub' }, sub),
       h('div', { class: 'controls' }, chips, h('div', { class: 'spacer' }), search, sort),
       strip(),
       accounting,
-      h('div', { class: 'board', style: 'margin-top:12px' }, table));
+      h('div', { class: 'board', style: 'margin-top:6px' }, table));
   }
 
   /** The board-file check: both hashes are computed here, over data.js and over the rendered rows. */
@@ -274,18 +276,17 @@ if (!R) {
       boardCheckNode);
   }
 
-  /** The four numbers under the board: what the model read, before it read a row. */
+  /** The evidence above the board: the model's held-out quality and the rank intervals beside the rows. */
   function strip() {
-    const twins = board.filter((r) => r.tvl_twins.length > 0).length;
-    const below = board.filter((r) => r.tvl_usd < snap.floor_usd).length;
+    const v = R.validation;
     const cards = [
-      ['Peers', whole(cal.peer_count), `trade at ${mlt(cal.global_multiple)} of TVL`, '#/model'],
-      ['Market, 7 days', pct(cal.market_change_7d), `the median of ${whole(cal.market_count)} records`, '#/model'],
-      ['Below the floor', whole(below), `found under ${usd(snap.floor_usd)}`, '#/filter/below-floor'],
-      ['TVL twins', whole(twins), 'rows whose TVL matches another', '#/filter/twins'],
+      ['Held-out miss', `×${v.miss_factor.toFixed(1)}`, `${whole(v.peers)} priced peers · leave-one-out`, '#/model'],
+      ['Odds AUC', v.odds.auc === null ? '—' : v.odds.auc.toFixed(3), `${whole(v.odds.records)} records · ${v.odds.folds}-fold held out`, '#/model'],
+      ['Log loss / Brier', `${v.odds.final_logloss.toFixed(3)} / ${v.odds.brier.toFixed(3)}`, 'the same held-out odds scores', '#/model'],
+      ['Rank interval', '5th–95th', `${R.rank_bootstrap.refits} fixed-seed peer refits`, '#/model'],
     ];
-    return h('div', { class: 'strip' }, ...cards.map(([k, v, sub, href]) =>
-      h('a', { href }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', { class: 's' }, sub))));
+    return h('div', { class: 'strip evidence-strip' }, ...cards.map(([k, val, sub, href]) =>
+      h('a', { href }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, val), h('div', { class: 's' }, sub))));
   }
 
   // ---- one protocol ----------------------------------------------------------------------------------
@@ -349,7 +350,8 @@ if (!R) {
       entry('CoinGecko id', row.gecko_id ?? 'none recorded', row.gecko_id === null),
       entry('TVL', usd(row.tvl_usd), false),
       entry('7-day change', pct(row.change_7d), false),
-      entry('Rank on the board', `#${row.rank} of ${board.length}`, false));
+      entry('Rank on the board', `#${row.rank} of ${board.length}`, false),
+      entry('Bootstrap rank', `#${row.rank_low}–#${row.rank_high}`, false));
 
     const notes = [];
     if (row.tvl_twins.length > 0) {
@@ -358,6 +360,7 @@ if (!R) {
     }
     if (row.on_watchlist) notes.push(h('p', { class: 'note' }, h('b', {}, 'On the watchlist: '), 'no token, and not a wrapped or staked product of one that trades.'));
     else notes.push(h('p', { class: 'note' }, h('b', {}, 'Found, not named: '), `below the ${usd(snap.floor_usd)} floor the watchlist draws, and ranked like any other row.`));
+    notes.push(h('p', { class: 'note' }, h('b', {}, 'Rank range: '), `#${row.rank_low}–#${row.rank_high} is the 5th–95th percentile over ${R.rank_bootstrap.refits} fixed-seed bootstrap refits of the priced-peer size curve.`));
 
     const plan = h('ol', { class: 'plan' }, ...row.farm_steps.map((step) => {
       const p = parts(step);
@@ -368,7 +371,7 @@ if (!R) {
       h('a', { class: 'back', href: '#/board' }, '← the board'),
       h('div', { class: 'detail-head' },
         h('h1', {}, row.name, ...pills(row)),
-        h('p', { class: 'detail-meta' }, `#${row.rank} · ${row.category ?? 'unfiled'} · `, h('span', { class: 'chain' }, row.chains.join(' · ') || 'no chain'), ` · listed ${row.listed_at ?? 'unknown'} · ${age(row.age_days)} old`)),
+        h('p', { class: 'detail-meta' }, `#${row.rank} · rank range #${row.rank_low}–#${row.rank_high} · ${row.category ?? 'unfiled'} · `, h('span', { class: 'chain' }, row.chains.join(' · ') || 'no chain'), ` · listed ${row.listed_at ?? 'unknown'} · ${age(row.age_days)} old`)),
       h('div', { class: 'detail-grid' },
         h('div', {},
           h('div', { class: 'panel' }, h('h2', {}, 'The arithmetic ', h('b', {}, formula)), ledger, band, caveat),
@@ -391,11 +394,15 @@ if (!R) {
         h('span', { class: 'verdict-rate' }, perHour(f.net_per_hour_usd), h('small', {}, 'net of gas and capital')),
         h('span', { class: 'verdict-net' }, money2(f.net_usd), h('small', {}, `over ${f.hold_days} days`))),
       h('dl', { class: 'econ' },
-        cell('Expected drop', money2(f.drop_usd), `${Math.round(f.drop_share * 100)}% of ${usd(row.implied_value_usd)}, split across ${whole(f.wallets)} wallets`),
+        cell('Expected drop', money2(f.drop_usd), `${usd(f.position_usd)} ÷ ${usd(row.tvl_usd)} TVL × ${usd(f.pool_usd)} pool`),
         cell('Gas', `−${money2(f.gas_usd)}`, `${money2(f.gas_per_tx_usd)} per setup/claim transaction + ${money2(f.gas_weekly_usd)} a week on ${f.chain}`),
         cell('Capital tied up', `−${money2(f.capital_cost_usd)}`, `${money2(f.position_usd)} at ${Math.round(5)}% a year, pro rata`),
         cell('Hands-on time', `${f.hours.toFixed(2)} h`, 'setup, a weekly check, and the claim'),
         cell('Net', money2(f.net_usd), `$${f.net_per_hour_usd.toFixed(1)} an hour`)),
+      h('p', { class: 'note farm-formula' },
+        `Expected drop = (deposit ÷ protocol TVL) × airdrop pool = (${money2(f.position_usd)} ÷ ${usd(row.tvl_usd)}) × ${usd(f.pool_usd)} = ${money2(f.drop_usd)}. `,
+        `The pool is 5% of implied value; one wallet supplies the stated position and receives its deposit share (${(f.deposit_share * 100).toExponential(2)}%). `,
+        'Assumes pro-rata allocation with no equal wallet split, multiplier or time weighting. Gas and the 5% annual capital cost are subtracted separately.'),
     );
   }
 
@@ -453,6 +460,7 @@ if (!R) {
       h('h2', {}, 'The launch odds ', h('b', {}, `${whole(v.odds.records)} records, ${v.odds.folds}-fold held out`)),
       h('div', { class: 'vmetrics' }, h('div', {}, h('div', { class: 'k' }, 'Log loss'), h('div', { class: 'v' }, v.odds.final_logloss.toFixed(3)), h('div', { class: 's' }, `base rate ${v.odds.baseline_logloss.toFixed(3)}`)),
         h('div', {}, h('div', { class: 'k' }, 'Brier'), h('div', { class: 'v' }, v.odds.brier.toFixed(3)), h('div', { class: 's' }, 'probability calibration')),
+        h('div', {}, h('div', { class: 'k' }, 'Held-out AUC'), h('div', { class: 'v' }, v.odds.auc === null ? '—' : v.odds.auc.toFixed(3)), h('div', { class: 's' }, 'five-fold ranking quality')),
         h('div', {}, h('div', { class: 'k' }, 'Records'), h('div', { class: 'v' }, whole(v.odds.records)), h('div', { class: 's' }, `${Math.round(v.odds.rate * 100)}% carry a token`))),
       h('table', { class: 'terms' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Odds term'), h('th', { class: 'num' }, 'With'), h('th', { class: 'num' }, 'Without'), h('th', {}, 'Verdict'))),
@@ -540,6 +548,7 @@ if (!R) {
 
   function paint() {
     const r = parse();
+    document.body.dataset.view = r.name;
     renderModes(r.name === 'board' ? 'board' : r.name);
     if (r.name === 'detail') view.replaceChildren(detailView(r.slug));
     else if (r.name === 'model') view.replaceChildren(modelView());

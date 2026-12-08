@@ -1,31 +1,43 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, capitalFor, chainGas, farmEconomics, farmSteps, holdDaysFor, DROP_SHARE, FARM_WALLETS, CAPITAL_APY } from '../lib/farm.ts';
+import { actionFor, capitalFor, chainGas, farmEconomics, farmSteps, holdDaysFor, DROP_SHARE, CAPITAL_APY } from '../lib/farm.ts';
 
 const base = { name: 'Zephyr', category: 'Lending', chains: ['Ethereum'], tvl_usd: 300_000_000, age_days: 400 };
 
-test('farmEconomics: expected value is the implied value times a stated drop share, less gas and the capital cost', () => {
+test('farmEconomics: expected drop is the deposit share of TVL times the airdrop pool', () => {
+  const e = farmEconomics({ ...base, implied_value_usd: 300_000_000 });
+  assert.equal(e.pool_usd, 15_000_000);
+  assert.ok(Math.abs(e.deposit_share - 100 / 300_000_000) < 1e-15);
+  assert.equal(e.drop_usd, 5);
+
+  const twiceTheTvl = farmEconomics({ ...base, tvl_usd: 600_000_000, implied_value_usd: 300_000_000 });
+  assert.equal(twiceTheTvl.position_usd, 100);
+  assert.equal(twiceTheTvl.drop_usd, 2.5);
+  const twiceThePool = farmEconomics({ ...base, implied_value_usd: 600_000_000 });
+  assert.equal(twiceThePool.drop_usd, 10);
+});
+
+test('farmEconomics: expected value is the pro-rata drop less gas and the capital cost', () => {
   const e = farmEconomics({ ...base, implied_value_usd: 300_000_000 });
   assert.equal(DROP_SHARE, 0.05);
-  assert.equal(FARM_WALLETS, 2_500);
   assert.equal(CAPITAL_APY, 0.05);
   assert.equal(e.position_usd, 100);
-  assert.equal(e.drop_usd, 6_000);
+  assert.equal(e.drop_usd, 5);
   assert.equal(e.gas_usd, 4 * chainGas('Ethereum').per_tx_usd + Math.ceil(e.hold_days / 7) * chainGas('Ethereum').weekly_usd);
-  assert.ok(Math.abs(e.capital_cost_usd - 1.2329) < 1e-4);
-  assert.ok(Math.abs(e.net_usd - 5_834.7671) < 1e-4);
+  assert.ok(Math.abs(e.capital_cost_usd - 1.2328767) < 1e-6);
+  assert.ok(Math.abs(e.net_usd + 160.2328767) < 1e-6);
   assert.equal(e.hours, 4.25);
-  assert.ok(Math.abs(e.net_per_hour_usd - 1_372.8864) < 1e-3);
-  assert.equal(e.verdict, 'farm now');
+  assert.ok(Math.abs(e.net_per_hour_usd + 37.7018533) < 1e-6);
+  assert.equal(e.verdict, 'skip');
 });
 
 test('farmEconomics: a small expected drop is a skip, a middling one marginal, and a negative net is never farm now', () => {
   assert.equal(farmEconomics({ ...base, implied_value_usd: 1_000_000 }).verdict, 'skip');
-  assert.equal(farmEconomics({ ...base, implied_value_usd: 10_000_000, chains: ['Base'] }).verdict, 'marginal');
-  assert.equal(farmEconomics({ ...base, implied_value_usd: 300_000_000, chains: ['Solana'] }).verdict, 'farm now');
-  const cheapGas = farmEconomics({ ...base, implied_value_usd: 300_000_000 });
-  const mainnet = farmEconomics({ ...base, implied_value_usd: 300_000_000, chains: ['Ethereum'] });
-  const cent = farmEconomics({ ...base, implied_value_usd: 300_000_000, chains: ['Solana'] });
+  assert.equal(farmEconomics({ ...base, implied_value_usd: 5_000_000_000, chains: ['Base'] }).verdict, 'marginal');
+  assert.equal(farmEconomics({ ...base, implied_value_usd: 30_000_000_000, chains: ['Base'] }).verdict, 'farm now');
+  const cheapGas = farmEconomics({ ...base, implied_value_usd: 30_000_000_000 });
+  const mainnet = farmEconomics({ ...base, implied_value_usd: 30_000_000_000, chains: ['Ethereum'] });
+  const cent = farmEconomics({ ...base, implied_value_usd: 30_000_000_000, chains: ['Solana'] });
   assert.ok(cheapGas.gas_usd === mainnet.gas_usd && cent.gas_usd < mainnet.gas_usd);
 });
 

@@ -97,6 +97,7 @@ export interface OddsValidation {
   baseline_logloss: number;
   final_logloss: number;
   brier: number;
+  auc: number | null;
   rate: number;
   tests: TermTest[];
   accepted: OddsTerm[];
@@ -115,6 +116,9 @@ export interface ModelValidation {
 
 /** The model's version label: the dashboard names it and board.json carries it. */
 export const MODEL_VERSION = 'peer-radar-2';
+
+/** Rank uncertainty: resample priced peers with replacement and refit the size curve. */
+export const RANK_BOOTSTRAP = { refits: 200, seed: 0x6d2b79f5, lower: 0.05, upper: 0.95 } as const;
 
 /** The multiple used when the snapshot holds no peer at all. */
 export const FALLBACK_MULTIPLE = 0.2;
@@ -676,6 +680,17 @@ function heldOutScore(targets: SnapshotProtocol[], readings: Map<string, { value
   };
 }
 
+/** ROC AUC from out-of-sample scores; tied positive/negative pairs count as half a win. */
+export function rocAuc(scores: ReadonlyArray<{ score: number; label: number }>): number | null {
+  const positive = scores.filter((r) => r.label === 1).map((r) => r.score);
+  const negative = scores.filter((r) => r.label === 0).map((r) => r.score);
+  const comparisons = positive.length * negative.length;
+  if (comparisons === 0) return null;
+  let wins = 0;
+  for (const p of positive) for (const n of negative) wins += p > n ? 1 : p === n ? 0.5 : 0;
+  return round4(wins / comparisons);
+}
+
 /** The issuance model's own held-out record, by five folds over every record in the universe. */
 function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstants): OddsValidation {
   const records = snapshot.protocols
@@ -745,6 +760,10 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
     baseline_logloss: baseline.logloss,
     final_logloss: accepted.length === 0 ? baseline.logloss : bothScore.logloss,
     brier: accepted.length === 0 ? baseline.brier : bothScore.brier,
+    auc: rocAuc(records.map((r, i) => ({
+      score: accepted.length === 0 ? cal.issuance.rate : bothPredictions[i]!,
+      label: r.live,
+    }))),
     rate: cal.issuance.rate,
     tests,
     accepted,
@@ -905,6 +924,8 @@ export function impliedValue(
 /** One row of board.json: the ranked board's row, with the figures that produced its value. */
 export interface BoardRow {
   rank: number;
+  rank_low: number;
+  rank_high: number;
   slug: string;
   name: string;
   category: string | null;
@@ -957,6 +978,58 @@ const bySlug = (protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> =>
 
 const bySlugAsc = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/**
+ * A 90% bootstrap rank interval for every target. Each refit resamples the priced peers with replacement,
+ * refits only the size curve, and re-ranks the same rows with the accepted value and odds terms. The PRNG
+ * is xorshift32 with a fixed seed, so both the samples and the emitted integers are reproducible.
+ */
+export function bootstrapRankRanges(
+  snapshot: Snapshot,
+  cal: Calibration,
+  rows: Array<Pick<BoardRow, 'slug' | 'rank'>>,
+  model: ModelConstants = MODEL,
+  terms: ModelTerms = ALL_TERMS,
+  oddsTerms: OddsTerms = ALL_ODDS,
+): Map<string, { rank_low: number; rank_high: number }> {
+  const index = bySlug(snapshot.protocols);
+  const targets = rows.flatMap((row) => {
+    const p = index.get(row.slug);
+    return p === undefined ? [] : [{ row, p }];
+  });
+  const peers = snapshot.protocols.filter(isPeer).sort((a, b) => bySlugAsc(a.slug, b.slug));
+  const samples = targets.map(() => [] as number[]);
+  let state = RANK_BOOTSTRAP.seed >>> 0;
+  const random = (): number => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) / 4_294_967_296;
+  };
+
+  for (let refit = 0; refit < RANK_BOOTSTRAP.refits && peers.length > 0; refit++) {
+    const resampled = peers.map(() => {
+      const p = peers[Math.floor(random() * peers.length)]!;
+      return { tvl_usd: p.tvl_usd, mcap_usd: reportedMcap(p)! };
+    });
+    const bootCal: Calibration = { ...cal, size_curve: fitSizeCurve(resampled) };
+    const order = targets.map(({ p }, i) => {
+      const inputs = modelInputs(p, snapshot.as_of, bootCal, model, terms, oddsTerms);
+      return { i, slug: p.slug, value: Math.max(1, roundHalfUp(inputs.value_if_launched_usd * inputs.issuance_odds)) };
+    }).sort((a, b) => b.value - a.value || bySlugAsc(a.slug, b.slug));
+    order.forEach(({ i }, rank) => samples[i]!.push(rank + 1));
+  }
+
+  const quantile = (values: number[], q: number, fallback: number): number => {
+    if (values.length === 0) return fallback;
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.max(0, Math.ceil(q * sorted.length) - 1)]!;
+  };
+  return new Map(targets.map(({ row }, i) => [row.slug, {
+    rank_low: quantile(samples[i]!, RANK_BOOTSTRAP.lower, row.rank),
+    rank_high: quantile(samples[i]!, RANK_BOOTSTRAP.upper, row.rank),
+  }]));
+}
+
 /** For each record, the other pre-token records whose TVL lies within TWIN_GAP of it, by slug. */
 function tvlTwins(rows: SnapshotProtocol[], gap: number): Map<string, string[]> {
   const sorted = [...rows].sort((a, b) => a.tvl_usd - b.tvl_usd || bySlugAsc(a.slug, b.slug));
@@ -995,7 +1068,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, te
     .map((p) => ({ p, v: impliedValue(p, snapshot.as_of, cal, model, terms, oddsTerms) }))
     .sort((x, y) => y.v.implied_value_usd - x.v.implied_value_usd || bySlugAsc(x.p.slug, y.p.slug));
 
-  return scored.map(({ p, v }, i) => ({
+  const rows: Array<Omit<BoardRow, 'rank_low' | 'rank_high'>> = scored.map(({ p, v }, i) => ({
     rank: i + 1,
     slug: p.slug,
     name: p.name,
@@ -1032,6 +1105,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, te
     farm: farmEconomics({ name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, age_days: v.age_days, implied_value_usd: v.implied_value_usd }),
     farm_steps: farmSteps({ name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, age_days: v.age_days }),
   }));
+  const ranges = bootstrapRankRanges(snapshot, cal, rows, model, terms, oddsTerms);
+  return rows.map((row) => ({ ...row, ...(ranges.get(row.slug) ?? { rank_low: row.rank, rank_high: row.rank }) }));
 }
 
 /** The live-token protocols, by market cap, for the dashboard's Live token view. Exchanges are left out: their token is the exchange's. */

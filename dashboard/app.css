@@ -8,8 +8,8 @@
   --line: rgba(255, 255, 255, 0.075);
   --line-strong: rgba(255, 255, 255, 0.14);
   --text: #e8ebf1;
-  --muted: #8d95a6;
-  --dim: #5d6675;
+  --muted: #9aa3b3;
+  --dim: #798294;
   --amber: #f2b544;
   --teal: #4ecfa5;
   --rose: #e8687a;
@@ -134,7 +134,10 @@ table.rows td {
 }
 table.rows tr:last-child td { border-bottom: 0; }
 
-td.rank { font: 12.5px/1 var(--mono); color: var(--dim); width: 52px; }
+td.rank { font: 12.5px/1 var(--mono); color: var(--dim); width: 64px; }
+td.rank .rank-point { display: block; }
+.rank-range { display: block; margin-top: 4px; color: var(--muted); font: 9px/1 var(--mono); white-space: nowrap; }
+.th-sub { display: block; margin-top: 5px; color: var(--muted); font: 8px/1.2 var(--mono); letter-spacing: 0; text-transform: none; white-space: nowrap; }
 tr.top td.rank { color: var(--amber); }
 .proto-name { font-weight: 550; letter-spacing: -0.01em; }
 .proto-meta { color: var(--dim); font: 11.5px/1.5 var(--mono); margin-top: 2px; }
@@ -198,6 +201,49 @@ td.farm-cell { white-space: nowrap; width: 132px; }
 .verdict.marginal { color: var(--amber); background: rgba(242, 181, 68, 0.13); }
 .verdict.skip { color: var(--dim); background: rgba(255, 255, 255, 0.055); }
 .farm-cell .rate { margin-left: 7px; font: 11px/1 var(--mono); color: var(--muted); }
+
+/* The cover is an evidence board: compact chrome, four held-out figures, then fourteen readable rows. */
+body[data-view="board"] .masthead {
+  grid-template-columns: auto minmax(280px, 1fr) auto; align-items: center; gap: 20px; padding: 6px 24px;
+}
+body[data-view="board"] .mark { width: 22px; height: 22px; }
+body[data-view="board"] .word { font-size: 17px; }
+body[data-view="board"] .strap { font-size: 12px; }
+body[data-view="board"] .snapshot { font-size: 10px; line-height: 1.35; }
+body[data-view="board"] .modes { padding: 3px 24px; }
+body[data-view="board"] .modes a { padding: 3px 9px; font-size: 11.5px; }
+body[data-view="board"] main { padding: 8px 24px 20px; }
+.board-view .view-head h1 { font-size: 19px; }
+.board-view .view-sub { display: none; }
+.board-view .controls { margin-bottom: 7px; gap: 6px; }
+.board-view .chips { gap: 4px; }
+.board-view .chip { padding: 5px 8px; font-size: 11px; }
+.board-view input.search, .board-view select.sort { padding: 6px 8px; font-size: 11.5px; }
+.board-view input.search { width: 190px; }
+.board-view .strip { gap: 8px; }
+.board-view .strip a { padding: 7px 10px; border-radius: 8px; }
+.board-view .strip .k { font-size: 9.5px; color: var(--muted); }
+.board-view .strip .v { margin-top: 3px; font-size: 20px; line-height: 1.1; }
+.board-view .strip .s { margin-top: 2px; font-size: 10.5px; line-height: 1.2; }
+.board-view .evidence-strip a:first-child .v { color: var(--amber); }
+.board-view .evidence-strip a:nth-child(2) .v { color: var(--teal); }
+.board-view .accounting { gap: 10px; padding: 6px 10px; margin-top: 6px; }
+.board-view .accounting .sum { font-size: 11px; }
+.board-view .accounting .why { font-size: 10px; }
+.board-view .board-check { font-size: 10px; }
+.board-view table.rows thead th { padding: 7px 10px; font-size: 9.5px; }
+.board-view table.rows td { padding: 5px 10px; }
+.board-view td.rank { width: 58px; font-size: 11.5px; }
+.board-view .rank-range { margin-top: 2px; font-size: 8.5px; }
+.board-view .th-sub { margin-top: 3px; font-size: 8.5px; }
+.board-view .proto-name { font-size: 12.5px; line-height: 1.15; }
+.board-view .proto-meta { margin-top: 1px; font-size: 10px; line-height: 1.2; }
+.board-view .num { font-size: 11.5px; }
+.board-view td.value { width: 180px; }
+.board-view .value-num { font-size: 13px; }
+.board-view .value-odds { margin-top: 2px; font-size: 8.5px; }
+.board-view .value-bar { height: 2px; margin-top: 3px; }
+.board-view .farm-cell .rate { font-size: 10px; }
 
 /* ---- detail --------------------------------------------------------------------------------------- */
 
