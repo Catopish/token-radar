@@ -7,8 +7,14 @@
   const has = (row, term) => row.terms_applied.includes(term);
   const oddsOn = (row, term) => (row.odds_applied || []).includes(term);
   const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  function quartiles(a) { const s = [...a].sort((x, y) => x - y), n = s.length >> 1; return { low: median(s.slice(0, n)), high: median(s.slice(s.length - n)) }; }
-  const growthFor = (change, cal, model) => r4(Math.min(model.growth_cap, Math.max(model.growth_floor, (change === null ? cal.market_change_7d : change) - cal.market_change_7d)));
+  function quartiles(a) {
+    const s = [...a].sort((x, y) => x - y);
+    const n = s.length >> 1;
+    return { low: median(s.slice(0, n)), high: median(s.slice(s.length - n)) };
+  }
+  const growthFor = (change, cal, model) =>
+    r4(Math.min(model.growth_cap, Math.max(model.growth_floor,
+      (change === null ? cal.market_change_7d : change) - cal.market_change_7d)));
   function probability(cal, days, growth, terms, model, profile = {}) {
     const iss = cal.issuance;
     const raw = {
@@ -33,7 +39,10 @@
       const cat = has(row, 'category') && category ? category.factor : 1;
       const growth = has(row, 'growth') ? 1 + growthFor(p.change_7d, cal, model) / 100 * model.growth_weight : 1;
       const days = p.age_days === null ? (cal.typical_age_days === null ? model.seasoning_days : cal.typical_age_days) : p.age_days;
-      const seasoning = has(row, 'seasoning') ? model.seasoning_floor + (1 - model.seasoning_floor) * Math.min(Math.max(days, 0), model.seasoning_days) / model.seasoning_days : 1;
+      const seasoning = has(row, 'seasoning')
+        ? model.seasoning_floor + (1 - model.seasoning_floor)
+          * Math.min(Math.max(days, 0), model.seasoning_days) / model.seasoning_days
+        : 1;
       const prior = probability(cal, days, growthFor(p.change_7d, cal, model), row.odds_applied || [], model,
         { log_tvl: Math.log(Math.max(1, p.tvl_usd)), category: p.category, chains: p.chains, parent: p.parent });
       return Math.log(p.mcap_usd / (p.tvl_usd * multiple * cat * growth * seasoning * prior));
@@ -43,11 +52,16 @@
   }
 
   function value(row, cal, model) {
-    const multiple = has(row, 'size') ? r4(Math.exp(cal.size_curve.intercept + cal.size_curve.slope * Math.log(row.tvl_usd)) / row.tvl_usd) : cal.global_multiple;
+    const multiple = has(row, 'size')
+      ? r4(Math.exp(cal.size_curve.intercept + cal.size_curve.slope * Math.log(row.tvl_usd)) / row.tvl_usd)
+      : cal.global_multiple;
     const growthPct = growthFor(row.change_7d, cal, model);
     const growth = has(row, 'growth') ? r4(1 + growthPct / 100 * model.growth_weight) : 1;
     const days = row.age_days === null ? (cal.typical_age_days === null ? model.seasoning_days : cal.typical_age_days) : row.age_days;
-    const seasoning = has(row, 'seasoning') ? r4(model.seasoning_floor + (1 - model.seasoning_floor) * Math.min(Math.max(days, 0), model.seasoning_days) / model.seasoning_days) : 1;
+    const seasoning = has(row, 'seasoning')
+      ? r4(model.seasoning_floor + (1 - model.seasoning_floor)
+        * Math.min(Math.max(days, 0), model.seasoning_days) / model.seasoning_days)
+      : 1;
     const category = cal.categories.find((c) => c.category === row.category);
     const categoryFactor = has(row, 'category') && category ? category.factor : 1;
     const valueIfLaunched = halfUp(halfUp(row.tvl_usd * multiple) * growth * seasoning * categoryFactor);
@@ -72,7 +86,8 @@
     let values = 0, ranks = 0;
     for (const row of rows) {
       const old = before.get(row.slug);
-      if (old && row.implied_value_usd === old.implied_value_usd && row.value_low_usd === old.value_low_usd && row.value_high_usd === old.value_high_usd) values += 1;
+      if (old && row.implied_value_usd === old.implied_value_usd
+        && row.value_low_usd === old.value_low_usd && row.value_high_usd === old.value_high_usd) values += 1;
       if (old && row.rank === old.rank) ranks += 1;
     }
     return { rows, values_match: values, ranks_match: ranks, band: residualBand,

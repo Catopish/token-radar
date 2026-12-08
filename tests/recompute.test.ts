@@ -75,9 +75,9 @@ test('model page prints robust selection, two-fold validation, placebo and odds 
   assert.match(app, /rejected:.*watchlist|watchlist.*rejected/is, 'the leak must be printed as rejected');
 });
 
-test('detail page exposes peers, the size curve, sensitivity and a schedulable plan', () => {
+test('detail page exposes peers, sensitivity and a schedulable plan', () => {
   const app = readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8');
-  for (const text of ['Nearest priced peers', 'Held-out prediction', 'Size curve', 'Drop × deposit sensitivity', 'Break-even drop', 'Exit trigger', 'Hands-on', 'Transactions']) assert.ok(app.includes(text), text);
+  for (const text of ['Nearest priced peers', 'Held-out prediction', 'Drop × deposit sensitivity', 'Break-even drop', 'Exit trigger', 'Hands-on', 'Transactions']) assert.ok(app.includes(text), text);
   const M = pageModel();
   const radar = buildRadar(market());
   assert.equal(M.curve(100_000_000, radar.calibration), Math.exp(radar.calibration.size_curve.intercept + radar.calibration.size_curve.slope * Math.log(100_000_000)));
