@@ -188,10 +188,17 @@ test('dataScript: one assignment the page can read, holding the board, the live 
   assert.equal(payload.board[0].rank_high, radar.board[0].rank_high);
   assert.deepEqual(payload.rank_bootstrap, { refits: 200, seed: 0x6d2b79f5, lower: 0.05, upper: 0.95 });
   assert.equal(payload.board[0].farm_steps.length, 8);
+  assert.equal(payload.board[0].farm_plan.length, 8);
+  assert.equal(typeof payload.board[0].farm_plan[0].when, 'string');
+  assert.equal(typeof payload.board[0].farm_plan[0].hands_on_minutes, 'number');
+  assert.equal(typeof payload.board[0].farm_plan[0].transaction_count, 'number');
+  assert.equal(payload.board[0].farm.drop_sensitivity.length, 9);
+  assert.equal(typeof payload.board[0].farm.exit_trigger, 'string');
   assert.equal(payload.live.length, radar.live.length);
   assert.equal(payload.set_aside.length, radar.setAside.length);
   assert.equal(payload.calibration.global_multiple, radar.calibration.global_multiple);
   assert.equal(payload.calibration.categories.length, radar.calibration.categories.length);
+  assert.equal(payload.calibration.peer_sample.length, radar.calibration.peer_sample.length, 'the browser needs residuals to recompute bands');
   assert.equal(payload.snapshot.protocol_count, snap.protocols.length);
   assert.equal(payload.snapshot.watchlist_count, snap.watchlist.length);
   assert.ok(!script.includes('undefined'), 'no undefined reaches the page');

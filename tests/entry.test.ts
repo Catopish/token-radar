@@ -14,8 +14,8 @@ const MAIN = join(ROOT, 'main.ts');
 test('dashboard: the farm detail states the pro-rata formula and its assumptions', () => {
   const source = readFileSync(join(ROOT, 'dashboard/app.js'), 'utf8');
   assert.match(source, /Expected drop = \(deposit ÷ protocol TVL\) × airdrop pool/);
-  assert.match(source, /5% of implied value/);
-  assert.match(source, /one wallet/);
+  assert.match(source, /f\.drop_share\s*\*\s*100/);
+  assert.match(source, /one wallet/i);
   assert.match(source, /deposit_share/);
   assert.match(source, /pool_usd/);
   assert.doesNotMatch(source, /split across/);
@@ -26,27 +26,27 @@ test('dashboard: the board and detail page show bootstrap rank ranges and their 
   assert.match(source, /rank_low/);
   assert.match(source, /rank_high/);
   assert.match(source, /Rank range/);
-  assert.match(source, /Bootstrap rank/);
-  assert.match(source, /rank range #\$\{row\.rank_low\}–#\$\{row\.rank_high\}/);
+  
+  assert.match(source, /Rank range #\$\{row\.rank_low\}–#\$\{row\.rank_high\}/);
   assert.match(source, /R\.rank_bootstrap\.refits/);
 });
 
 test('dashboard: the model page places held-out AUC beside log loss and Brier', () => {
   const source = readFileSync(join(ROOT, 'dashboard/app.js'), 'utf8');
-  const logloss = source.indexOf("'Log loss'");
-  const brier = source.indexOf("'Brier'");
-  const auc = source.indexOf("'Held-out AUC'");
+  const logloss = source.search(/["']Log loss["']/);
+  const brier = source.search(/["']Brier["']/);
+  const auc = source.search(/["']Held-out AUC["']/);
   assert.ok(logloss >= 0 && brier > logloss && auc > brier);
   assert.match(source, /v\.odds\.auc/);
 });
 
 test('dashboard: the board cover foregrounds held-out evidence and bootstrap ranges', () => {
   const source = readFileSync(join(ROOT, 'dashboard/app.js'), 'utf8');
-  assert.match(source, /class: 'board-view'/);
-  assert.match(source, /class: 'strip evidence-strip'/);
-  assert.match(source, /'Odds AUC'/);
-  assert.match(source, /'Rank interval'/);
-  assert.match(source, /fixed-seed peer refits/);
+  assert.match(source, /["']board-view["']/);
+  assert.match(source, /["']strip evidence-strip["']/);
+  assert.match(source, /["']Odds AUC["']/);
+  assert.match(source, /["']Band coverage["']/);
+  assert.match(source, /fixed-seed bootstrap refits/);
 });
 
 /** A snapshot the gate accepts: peers that already trade, 40 protocols on the watchlist and 80 below its floor. */

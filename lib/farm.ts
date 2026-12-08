@@ -20,6 +20,16 @@ export interface FarmStep {
   time: string;
 }
 
+/** A structured farm action; minutes and transactions are per occurrence of `when`. */
+export interface FarmPlanRow {
+  when: string;
+  action: string;
+  cost: string;
+  time: string;
+  hands_on_minutes: number;
+  transaction_count: number;
+}
+
 /** What a transaction costs on a chain, by how the chain is built. */
 export interface ChainGas {
   tier: 'mainnet' | 'cent' | 'sub-dollar';
@@ -44,13 +54,20 @@ export function chainGas(chain: string): ChainGas {
   return CHAIN_GAS[chain] ?? SUB_DOLLAR;
 }
 
-/** How much capital one farm position needs, from the protocol's own TVL. */
-export function capitalFor(tvlUsd: number): number {
-  if (tvlUsd >= 5_000_000_000) return 500;
-  if (tvlUsd >= 1_000_000_000) return 250;
-  if (tvlUsd >= 100_000_000) return 100;
-  return 50;
+/** Cheapest chain for the whole hold, including both transaction and weekly gas. */
+function cheapestChain(chains: string[], holdDays: number): string {
+  const candidates = chains.length > 0 ? chains : ['Ethereum'];
+  const weeks = Math.ceil(holdDays / 7);
+  const totalGas = (chain: string) => {
+    const gas = chainGas(chain);
+    return 4 * gas.per_tx_usd + weeks * gas.weekly_usd;
+  };
+  return candidates.reduce((best, chain) => totalGas(chain) < totalGas(best) ? chain : best);
 }
+
+/** One plan deposit for every row: the reader can change it, but the row's TVL does not set it. */
+export const PLAN_DEPOSIT_USD = 10_000;
+export const MAX_DEPOSIT_USD = 10_000;
 
 /** The assumed airdrop pool: 5% of the row's implied token value. One wallet receives its deposit's
  *  share of protocol TVL from that pool; there is no assumed wallet count or equal split. */
@@ -58,6 +75,35 @@ export const DROP_SHARE = 0.05;
 
 /** The capital tied up in a position is charged at 5% a year, pro rata over the hold. */
 export const CAPITAL_APY = 0.05;
+/** Minimum acceptable return for a marginal farm; $100/h or more is farm now. */
+export const MIN_HOURLY_USD = 25;
+export const FARM_NOW_HOURLY_USD = 100;
+
+export interface DropSensitivityRow {
+  drop_share: number;
+  deposit_usd: number;
+  drop_usd: number;
+}
+
+/** Expected pro-rata drop: deposit/TVL × (implied value × drop share). */
+export function expectedDrop(depositUsd: number, tvlUsd: number, impliedValueUsd: number, dropShare = DROP_SHARE): number {
+  return tvlUsd > 0 ? (depositUsd / tvlUsd) * (impliedValueUsd * dropShare) : 0;
+}
+
+/** Nine pure sensitivity rows: half/base/double drop share crossed with half/base/double deposit. */
+export function dropSensitivity(depositUsd: number, tvlUsd: number, impliedValueUsd: number, dropShare = DROP_SHARE): DropSensitivityRow[] {
+  return [dropShare / 2, dropShare, dropShare * 2].flatMap((share) =>
+    [0.5, 1, 2].map((factor) => {
+      const deposit = depositUsd * factor;
+      return { drop_share: share, deposit_usd: deposit, drop_usd: expectedDrop(deposit, tvlUsd, impliedValueUsd, share) };
+    }),
+  );
+}
+
+/** Concrete, protocol-specific exit rule used by both the dashboard data and plan prose. */
+export function exitTrigger(name: string): string {
+  return `Exit ${name} immediately on an official token snapshot, a 50% TVL decline in any 7-day window, or a contract/team red flag; withdraw within 7 days.`;
+}
 
 /** A farm verdict: the stated assumptions, their arithmetic, and the label a reader can act on. */
 export interface FarmEconomics {
@@ -65,17 +111,32 @@ export interface FarmEconomics {
   pool_usd: number;
   deposit_share: number;
   drop_usd: number;
+  drop_sensitivity: DropSensitivityRow[];
   chain: string;
   gas_per_tx_usd: number;
   gas_weekly_usd: number;
   gas_usd: number;
   capital_cost_usd: number;
+  risk_free_apy: number;
+  min_hourly_usd: number;
+  exit_trigger: string;
   position_usd: number;
   hold_days: number;
   hours: number;
   net_usd: number;
   net_per_hour_usd: number;
+  break_even_drop_share: number | null;
+  hurdle_drop_share: number | null;
   verdict: 'farm now' | 'marginal' | 'skip';
+}
+
+/** Drop share needed to cover gas and carry, plus an optional hourly return hurdle. */
+export function breakEvenDropShare(
+  e: Pick<FarmEconomics, 'drop_share' | 'drop_usd' | 'gas_usd' | 'capital_cost_usd' | 'hours'>,
+  hourlyHurdle = 0,
+): number | null {
+  if (e.drop_usd <= 0) return null;
+  return e.drop_share * (e.gas_usd + e.capital_cost_usd + e.hours * hourlyHurdle) / e.drop_usd;
 }
 
 /** A plan plus the implied value it is judged against. */
@@ -83,41 +144,57 @@ export interface FarmEconomicsInput extends FarmInput {
   implied_value_usd: number;
 }
 
+/** Optional page-control overrides; omitted values retain the stated defaults. */
+export interface FarmEconomicsOverrides {
+  deposit_cap_usd?: number;
+  drop_share?: number;
+  horizon_days?: number;
+}
+
 /**
  * One farm's arithmetic: expected drop from the implied value and the stated share, less gas over the
- * hold and the cost of the capital tied up, divided by hands-on hours. Verdicts: $100/h or more is
- * farm now, $10/h or more is marginal, everything else is skip.
+ * hold and the 5% annual risk-free carry on capital, divided by hands-on hours. Verdicts: farm now
+ * requires positive net and at least $100/h; marginal requires positive net and $25/h up to $100/h;
+ * skip means non-positive net or less than $25/h.
  */
-export function farmEconomics(p: FarmEconomicsInput): FarmEconomics {
-  const position = capitalFor(p.tvl_usd);
-  const hold = holdDaysFor(p.age_days);
+export function farmEconomics(p: FarmEconomicsInput, overrides: FarmEconomicsOverrides = {}): FarmEconomics {
+  const position = Math.min(overrides.deposit_cap_usd ?? PLAN_DEPOSIT_USD, MAX_DEPOSIT_USD);
+  const hold = overrides.horizon_days ?? holdDaysFor(p.age_days);
+  const dropShare = overrides.drop_share ?? DROP_SHARE;
   const weeks = Math.ceil(hold / 7);
-  const chain = p.chains[0] ?? 'Ethereum';
+  const chain = cheapestChain(p.chains, hold);
   const gasRate = chainGas(chain);
-  const pool = p.implied_value_usd * DROP_SHARE;
+  const pool = p.implied_value_usd * dropShare;
   const depositShare = p.tvl_usd > 0 ? position / p.tvl_usd : 0;
-  const drop = depositShare * pool;
+  const drop = expectedDrop(position, p.tvl_usd, p.implied_value_usd, dropShare);
   const gas = 4 * gasRate.per_tx_usd + weeks * gasRate.weekly_usd;
   const capitalCost = position * CAPITAL_APY * (hold / 365);
   const hours = 0.75 + weeks * 0.25 + 0.25;
   const net = drop - gas - capitalCost;
   const perHour = net / hours;
-  const verdict = net <= 0 || perHour < 10 ? 'skip' : perHour >= 100 ? 'farm now' : 'marginal';
+  const verdict = net <= 0 || perHour < MIN_HOURLY_USD ? 'skip' : perHour >= FARM_NOW_HOURLY_USD ? 'farm now' : 'marginal';
+  const breakEvenInput = { drop_share: dropShare, drop_usd: drop, gas_usd: gas, capital_cost_usd: capitalCost, hours };
   return {
-    drop_share: DROP_SHARE,
+    drop_share: dropShare,
     pool_usd: pool,
     deposit_share: depositShare,
     drop_usd: drop,
+    drop_sensitivity: dropSensitivity(position, p.tvl_usd, p.implied_value_usd, dropShare),
     chain,
     gas_per_tx_usd: gasRate.per_tx_usd,
     gas_weekly_usd: gasRate.weekly_usd,
     gas_usd: gas,
     capital_cost_usd: capitalCost,
+    risk_free_apy: CAPITAL_APY,
+    min_hourly_usd: MIN_HOURLY_USD,
+    exit_trigger: exitTrigger(p.name),
     position_usd: position,
     hold_days: hold,
     hours,
     net_usd: net,
     net_per_hour_usd: perHour,
+    break_even_drop_share: breakEvenDropShare(breakEvenInput),
+    hurdle_drop_share: breakEvenDropShare(breakEvenInput, MIN_HOURLY_USD),
     verdict,
   };
 }
@@ -171,21 +248,24 @@ export function stepText(step: FarmStep): string {
 }
 
 /**
- * A protocol's farm plan: eight steps, each an action with a cost and a time, from its record alone.
+ * A protocol's structured farm plan. Supplied economics keep overrides and chain sizing in sync;
+ * without it, the same defaults used by farmEconomics and farmSteps apply.
  */
-export function farmSteps(p: FarmInput): string[] {
+export function farmPlan(p: FarmInput, economics?: FarmEconomics): FarmPlanRow[] {
   const name = p.name;
-  const chain = p.chains.length > 0 ? p.chains[0]! : 'its main chain';
-  const where = p.chains.length > 1 ? `${chain}, the first of its ${p.chains.length} chains` : chain;
+  const hold = economics?.hold_days ?? holdDaysFor(p.age_days);
+  const chain = economics?.chain ?? cheapestChain(p.chains, hold);
+  const where = p.chains.length > 1 ? `${chain}, the cheapest of its ${p.chains.length} chains` : chain;
   const gas = chainGas(chain);
-  const capital = capitalFor(p.tvl_usd);
+  const capital = economics?.position_usd ?? PLAN_DEPOSIT_USD;
   const action = actionFor(p.category);
-  const hold = holdDaysFor(p.age_days);
   const young = p.age_days !== null && p.age_days < 365;
 
   const core = CORE[action](name, chain, capital);
   const second = SECOND[action];
-  const holdWhy = young ? `, to a full year since its listing` : `, one quarter, so three monthly snapshots count it`;
+  const holdWhy = economics && hold !== holdDaysFor(p.age_days)
+    ? ', using the selected horizon'
+    : young ? ', to a full year since its listing' : ', one quarter, so three monthly snapshots count it';
 
   const steps: FarmStep[] = [
     {
@@ -210,7 +290,7 @@ export function farmSteps(p: FarmInput): string[] {
       time: '15 minutes, once',
     },
     {
-      text: `Hold for at least ${hold} days${holdWhy}, and look in on it each week. Leave early if ${name} publishes a token snapshot (farm up to the snapshot), if its TVL halves in a week, or if its contracts or team raise a red flag.`,
+      text: `Hold for at least ${hold} days${holdWhy}, and look in on it each week. ${exitTrigger(name)}`,
       cost: `the $${capital} stays committed, and you forgo what it would earn elsewhere`,
       time: `${hold} days, with a 5-minute check a week`,
     },
@@ -225,7 +305,29 @@ export function farmSteps(p: FarmInput): string[] {
       time: '5 minutes each time you act',
     },
   ];
-  return steps.map(stepText);
+  const schedule = [
+    { when: 'Before starting', minutes: 10, transactions: 0 },
+    { when: 'Day 1', minutes: 5, transactions: 1 },
+    { when: 'Day 1', minutes: Number.parseInt(core.time, 10), transactions: CORE_TRANSACTIONS[action] ?? 1 },
+    { when: 'Every week', minutes: 10, transactions: 1 },
+    { when: 'Second month', minutes: 15, transactions: 1 },
+    { when: `Weekly until day ${hold}`, minutes: 5, transactions: 0 },
+    { when: 'On token announcement or exit', minutes: 15, transactions: 2 },
+    { when: 'After every action', minutes: 5, transactions: 0 },
+  ];
+  return steps.map((step, index) => ({
+    when: schedule[index]!.when,
+    action: step.text,
+    cost: step.cost,
+    time: step.time,
+    hands_on_minutes: schedule[index]!.minutes,
+    transaction_count: schedule[index]!.transactions,
+  }));
+}
+
+/** Eight readable steps, each within the gate's 20..600 character limit. */
+export function farmSteps(p: FarmInput): string[] {
+  return farmPlan(p).map((row) => stepText({ text: row.action, cost: row.cost, time: row.time }));
 }
 
 /** The core action for each kind of protocol: what to do, with what, and for how long. */
@@ -325,6 +427,15 @@ const CORE: Record<Action, (name: string, chain: string, capital: number) => Far
     cost: `$${c} of capital and about $1 of gas a week`,
     time: '10 minutes a week',
   }),
+};
+
+/** Transactions in the initial core action; all unlisted actions need one. */
+const CORE_TRANSACTIONS: Partial<Record<Action, number>> = {
+  collateral: 2,
+  swap: 2,
+  transfer: 3,
+  bridge: 2,
+  privacy: 2,
 };
 
 /** The second kind of action each plan adds in its second month. */

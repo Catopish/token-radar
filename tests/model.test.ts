@@ -10,6 +10,8 @@ import {
   buildBoard,
   buildRadar,
   calibrate,
+  fitIssuance,
+  fitSizeCurve,
   growthMultiplier,
   impliedValue,
   isRankable,
@@ -18,9 +20,81 @@ import {
   tokenStatus,
   validateModel,
 } from '../lib/model.ts';
+import * as model from '../lib/model.ts';
 
 const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 const cut4 = (n: number) => Math.abs(n * 1e4 - Math.round(n * 1e4)) < 1e-6;
+
+/** A full odds-term set, every flag off unless named: keeps every candidate literal in one place. */
+const oddsTerms = (on: Partial<Record<'age' | 'growth' | 'log_tvl' | 'category' | 'chains' | 'parent' | 'watchlist', boolean>>) => ({
+  age: false,
+  growth: false,
+  log_tvl: false,
+  category: false,
+  chains: false,
+  parent: false,
+  watchlist: false,
+  ...on,
+});
+
+/**
+ * A synthetic market with priced peers on a power curve, growth in the cap, a few wild peers for the
+ * robust fit, and pre-token records whose size, category and watchlist membership all carry a signal.
+ */
+function candidateMarket() {
+  const peers = many(48, (i) => {
+    const tvl = 10_000_000 * (1 + (i % 12)) ** 1.4;
+    const change = -10 + (i % 9);
+    const cap = Math.round(20_000 * tvl ** 0.55 * Math.exp(0.04 * change) * (i % 11 === 0 ? 12 : 1));
+    return protocol(`peer-${i}`, {
+      tvl_usd: tvl,
+      mcap_usd: cap,
+      symbol: `P${i}`,
+      change_7d: change,
+      listed_at: listedAt(600 + (i % 30) * 10),
+      category: i % 2 === 0 ? 'Dexs' : 'Lending',
+      chains: Array.from({ length: 1 + (i % 6) }, (_, k) => `Chain${k}`),
+    });
+  });
+  const pre = many(48, (i) =>
+    protocol(`pre-${i}`, {
+      tvl_usd: 8_000_000 + i * 1_500_000,
+      change_7d: -18 + (i % 13),
+      listed_at: listedAt(10 + (i % 12) * 20),
+      category: i % 3 === 0 ? 'Risk Curators' : i % 2 === 0 ? 'Dexs' : 'Lending',
+      chains: Array.from({ length: 1 + (i % 5) }, (_, k) => `Chain${k}`),
+    }),
+  );
+  // Every pre-token record above the $50M floor is on the watchlist but the last four, so an
+  // off-watchlist record above the floor is rare and marks a record the rule left out.
+  const above = pre.filter((p) => p.tvl_usd >= 50_000_000);
+  return snapshot([...peers, ...pre], { watchlist: above.slice(0, Math.max(0, above.length - 4)).map((p) => p.slug) });
+}
+
+let candidateSnapshotCache: ReturnType<typeof candidateMarket> | null = null;
+const candidateSnapshot = () => (candidateSnapshotCache ??= candidateMarket());
+let candidateValidationCache: ReturnType<typeof validateModel> | null = null;
+const candidateValidation = () => (candidateValidationCache ??= validateModel(candidateSnapshot()));
+
+/** A small priced market, enough for two deterministic calls without paying for the large fixture twice. */
+function smallMarket(count = 24) {
+  const peers = many(count, (i) => {
+    const tvl = 10_000_000 * (1 + (i % 8)) ** 1.3;
+    return protocol(`peer-${i}`, {
+      tvl_usd: tvl,
+      mcap_usd: Math.round(30_000 * tvl ** 0.6 * (i % 9 === 0 ? 3 : 1)),
+      symbol: `P${i}`,
+      change_7d: -6 + (i % 7),
+      listed_at: listedAt(500 + (i % 20) * 10),
+      category: i % 2 === 0 ? 'Dexs' : 'Lending',
+      chains: Array.from({ length: 1 + (i % 4) }, (_, k) => `Chain${k}`),
+    });
+  });
+  const pre = many(count, (i) =>
+    protocol(`pre-${i}`, { tvl_usd: 12_000_000 + i * 2_000_000, change_7d: -12 + (i % 9), listed_at: listedAt(20 + (i % 10) * 20) }),
+  );
+  return snapshot([...peers, ...pre], { watchlist: pre.filter((p) => p.tvl_usd >= 50_000_000).map((p) => p.slug) });
+}
 
 test('tokenStatus: live when any token field is recorded, pre-token only when all three are null', () => {
   assert.equal(tokenStatus(protocol('none')), 'pre-token');
@@ -305,15 +379,157 @@ test('validateModel: the size curve is tested against the flat multiple, and the
   );
   const v = validateModel(snapshot([...peers, ...pre]));
   assert.equal(v.peers, 100);
-  assert.deepEqual(v.value_tests.map((t) => t.term), ['size', 'category', 'growth', 'seasoning']);
+  assert.deepEqual(v.value_tests.map((t) => t.term), ['size', 'robust', 'category', 'growth', 'seasoning']);
   const size = v.value_tests[0]!;
   assert.equal(size.status, 'kept');
   assert.ok(size.candidate < size.baseline, `${size.candidate} !< ${size.baseline}`);
   assert.ok(v.accepted_value.includes('size'));
-  assert.deepEqual(v.odds.tests.map((t) => t.term), ['age', 'age + growth']);
+  assert.deepEqual(v.odds.tests.map((t) => t.term), ['age', 'growth', 'log_tvl', 'category', 'chains', 'parent', 'watchlist']);
   assert.ok(v.odds.accepted.includes('age'));
   assert.ok(v.odds.final_logloss < v.odds.baseline_logloss);
   assert.ok(v.odds.auc !== null && v.odds.auc >= 0 && v.odds.auc <= 1);
   assert.ok(cut4(v.odds.auc!));
   assert.ok(v.miss_factor > 1 && v.coverage >= 0 && v.coverage <= 1);
+});
+
+test('combinedParentFlag: only a parent record is flagged; watchlist membership is not an odds feature', () => {
+  const snap = snapshot(
+    [
+      protocol('child', { name: 'Thing V2', tvl_usd: 1_000_000 }),
+      protocol('base', { name: 'Thing', tvl_usd: 100_000_000 }),
+      protocol('off', { tvl_usd: 60_000_000 }),
+      protocol('on', { tvl_usd: 60_000_000 }),
+      protocol('below', { tvl_usd: 10_000_000 }),
+    ],
+    { watchlist: ['on'] },
+  );
+  const at = (slug: string) => snap.protocols.find((p) => p.slug === slug)!;
+  assert.equal(model.combinedParentFlag(snap, at('base')), 1, 'a record with a versioned child is a parent record');
+  assert.equal(model.combinedParentFlag(snap, at('off')), 0, 'above the floor and off the watchlist is not a parent');
+  assert.equal(model.combinedParentFlag(snap, at('on')), 0, 'above the floor but named by the watchlist');
+  assert.equal(model.combinedParentFlag(snap, at('below')), 0, 'below the floor and no child');
+});
+
+test('fitIssuance: candidate columns are fitted only when their term is on, and small categories are shrunk', () => {
+  const samples = many(240, (i) => ({
+    age: 60 + (i % 24) * 40,
+    growth: (i % 11) - 5,
+    live: (i % 2 === 0 ? 1 : 0) as 0 | 1,
+    log_tvl: Math.log(1_000_000 + i * 1_000_000),
+    chains: 1 + (i % 9),
+    category: i % 3 === 0 ? 'Dexs' : 'Lending',
+    parent: (i % 4 === 0 ? 1 : 0) as 0 | 1,
+  }));
+  const base = fitIssuance(samples, oddsTerms({ age: true, growth: true })) as unknown as Record<string, number>;
+  for (const key of ['log_tvl_coef', 'category_coef', 'chains_coef', 'parent_coef']) assert.equal(base[key], 0, key);
+  const full = fitIssuance(samples, oddsTerms({ age: true, growth: true, log_tvl: true, category: true, chains: true, parent: true }));
+  for (const key of ['log_tvl_coef', 'category_coef', 'chains_coef', 'parent_coef']) {
+    assert.ok(Number.isFinite((full as unknown as Record<string, number>)[key]), key);
+  }
+  assert.ok('Dexs' in full.category_offsets && 'Lending' in full.category_offsets);
+  // One lonely category with one live record cannot earn a factor near log(3): shrink holds it under 0.5.
+  const lonely = [
+    ...many(119, (i) => ({
+      age: 200,
+      growth: 0,
+      live: (i % 2 === 0 ? 1 : 0) as 0 | 1,
+      log_tvl: Math.log(50_000_000),
+      chains: 1,
+      category: 'Lending',
+      parent: 0 as 0 | 1,
+    })),
+    { age: 200, growth: 0, live: 1 as 0 | 1, log_tvl: Math.log(50_000_000), chains: 1, category: 'Dexs', parent: 0 as 0 | 1 },
+  ];
+  const shrunk = fitIssuance(lonely, oddsTerms({ age: true }));
+  assert.ok(Math.abs(shrunk.category_offsets['Dexs']!) < 0.5, `Dexs offset ${shrunk.category_offsets['Dexs']}`);
+});
+
+test('validateModel: the odds additions are tested one at a time and kept only on a strict log-loss win', () => {
+  const v = candidateValidation();
+  assert.deepEqual(v.odds.tests.map((t) => t.term), ['age', 'growth', 'log_tvl', 'category', 'chains', 'parent', 'watchlist']);
+  assert.ok(v.odds.accepted.includes('age'), 'age stays in the odds');
+  for (const t of v.odds.tests) {
+    assert.equal(t.metric, 'logloss');
+    assert.equal(t.peers, v.odds.records);
+    assert.ok(Number.isFinite(t.baseline) && Number.isFinite(t.candidate), t.term);
+  }
+  for (const t of v.odds.tests.filter((t) => t.term !== 'age' && t.term !== 'watchlist')) {
+    assert.equal(t.status, t.candidate < t.baseline - 1e-9 ? 'kept' : 'rejected', t.term);
+  }
+  const watchlist = v.odds.tests.find((t) => t.term === 'watchlist')!;
+  assert.equal(watchlist.status, 'rejected');
+  assert.ok(!v.odds.accepted.includes('watchlist'));
+  const kept = ['age', ...v.odds.tests.filter((t) => t.term !== 'age' && t.term !== 'watchlist' && t.status === 'kept').map((t) => t.term)];
+  assert.deepEqual(v.odds.accepted, kept);
+  assert.ok(v.odds.final_logloss <= v.odds.baseline_logloss);
+});
+
+test('buildRadar: the accepted odds terms and their coefficients are the ones applied to every row', () => {
+  const radar = buildRadar(candidateSnapshot());
+  const accepted = radar.validation.odds.accepted;
+  assert.deepEqual(
+    radar.oddsTerms,
+    oddsTerms({ age: accepted.includes('age'), growth: accepted.includes('growth'), log_tvl: accepted.includes('log_tvl'), category: accepted.includes('category'), chains: accepted.includes('chains'), parent: accepted.includes('parent') }),
+  );
+  const iss = radar.calibration.issuance as unknown as Record<string, number>;
+  for (const term of ['log_tvl', 'category', 'chains', 'parent'] as const) {
+    if (!accepted.includes(term)) assert.equal(iss[`${term}_coef`], 0, `${term} was rejected but its coefficient is live`);
+  }
+  assert.deepEqual(radar.board[0]!.odds_applied, accepted);
+});
+
+test('fitSizeCurve: a Huber fit resists one wild peer where the least-squares line bends', () => {
+  const rows = many(24, (i) => {
+    const x = 10 + i * 0.2;
+    return { tvl_usd: Math.exp(x), mcap_usd: Math.exp(9 + 0.5 * x) };
+  });
+  rows[5] = { ...rows[5]!, mcap_usd: rows[5]!.mcap_usd * 1e5 };
+  const ols = fitSizeCurve(rows, 'ols');
+  const huber = fitSizeCurve(rows, 'huber');
+  assert.ok(Math.abs(huber.slope - 0.5) < Math.abs(ols.slope - 0.5), `ols slope ${ols.slope}, huber ${huber.slope}`);
+  assert.ok(Math.abs(huber.slope - 0.5) < 0.15, `huber slope ${huber.slope}`);
+});
+
+test('validateModel: the robust size fit is tested against least squares and kept only on a lower miss', () => {
+  const v = candidateValidation();
+  const robust = v.value_tests.find((t) => t.term === 'robust');
+  assert.ok(robust, 'a robust fit is tested');
+  assert.equal(robust!.metric, 'miss');
+  assert.equal(robust!.status, robust!.candidate < robust!.baseline - 1e-9 ? 'kept' : 'rejected');
+  assert.equal(v.size_method, robust!.status === 'kept' ? 'huber' : 'ols');
+});
+
+test('validateModel: a deterministic two-fold check sits beside leave-one-out and states the band it claims', () => {
+  const a = validateModel(smallMarket());
+  const b = validateModel(smallMarket());
+  assert.equal(a.cross_validation.folds, 2);
+  assert.equal(a.cross_validation.records, a.peers);
+  assert.ok(a.cross_validation.miss_factor > 0, `fold miss ${a.cross_validation.miss_factor}`);
+  assert.ok(a.cross_validation.coverage >= 0 && a.cross_validation.coverage <= 1);
+  assert.equal(a.cross_validation.stated_coverage, 0.5);
+  assert.equal(a.stated_coverage, 0.5);
+  assert.deepEqual(a.cross_validation, b.cross_validation);
+});
+
+test('validateModel: another protocol growth is a placebo and is rejected', () => {
+  const v = candidateValidation();
+  assert.equal(v.placebo.metric, 'miss');
+  assert.equal(v.placebo.status, 'rejected');
+  assert.ok(v.placebo.candidate >= v.placebo.baseline - 1e-9, `placebo ${v.placebo.candidate} beat ${v.placebo.baseline}`);
+});
+
+test('validateModel: every priced peer carries its held-out prediction as plain data', () => {
+  const v = candidateValidation();
+  assert.equal(v.peer_predictions.length, v.peers);
+  assert.equal(new Set(v.peer_predictions.map((p) => p.slug)).size, v.peers);
+  for (const p of v.peer_predictions) {
+    assert.ok(p.tvl_usd > 0 && p.mcap_usd > 0 && p.predicted_usd > 0, p.slug);
+    assert.ok(p.miss >= 1, p.slug);
+    const miss = Math.exp(Math.abs(Math.log(p.mcap_usd / p.predicted_usd)));
+    assert.ok(Math.abs(miss - p.miss) < 0.05, `${p.slug}: ${miss} vs ${p.miss}`);
+  }
+  const logs = v.peer_predictions.map((p) => Math.log(p.miss)).sort((a, b) => a - b);
+  const mid = logs.length >> 1;
+  const medLog = logs.length % 2 === 1 ? logs[mid]! : (logs[mid - 1]! + logs[mid]!) / 2;
+  assert.ok(Math.abs(medLog - Math.log(v.miss_factor)) < 0.001, `${medLog} vs ${Math.log(v.miss_factor)}`);
 });

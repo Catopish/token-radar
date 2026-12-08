@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import type { Snapshot } from './snapshot.ts';
 import type { BoardRow, Calibration, LiveRow, ModelConstants, ModelTerms, ModelValidation, OddsTerms, SetAsideRow } from './model.ts';
 import { MODEL, MODEL_VERSION, RANK_BOOTSTRAP, TWIN_GAP, calibrationSummary, isPreToken, liveRows, setAsideRows } from './model.ts';
+import { farmPlan } from './farm.ts';
 
 /** The smallest board the gate reads. */
 export const MIN_ROWS = 100;
@@ -174,7 +175,7 @@ export function dataScript(
       watchlist_count: snapshot.watchlist.length,
       watchlist: snapshot.watchlist,
     },
-    calibration: calibrationSummary(radar.calibration),
+    calibration: { ...calibrationSummary(radar.calibration), peer_sample: radar.calibration.peer_sample },
     validation: radar.validation,
     terms: radar.terms,
     odds_terms: radar.oddsTerms,
@@ -184,7 +185,7 @@ export function dataScript(
       rows: radar.board.length,
       fields: 'rank, slug, implied, low, high',
     },
-    board: radar.board,
+    board: radar.board.map((row) => ({ ...row, farm_plan: farmPlan(row, row.farm) })),
     live: radar.live,
     set_aside: radar.setAside,
   };
