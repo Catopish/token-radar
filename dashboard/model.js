@@ -12,6 +12,12 @@
     const n = s.length >> 1;
     return { low: median(s.slice(0, n)), high: median(s.slice(s.length - n)) };
   }
+  function quantile(a, q) {
+    if (a.length === 1) return a[0];
+    const s = [...a].sort((x, y) => x - y);
+    const at = (s.length - 1) * q, lo = Math.floor(at), hi = Math.ceil(at);
+    return s[lo] + (s[hi] - s[lo]) * (at - lo);
+  }
   const growthFor = (change, cal, model) =>
     r4(Math.min(model.growth_cap, Math.max(model.growth_floor,
       (change === null ? cal.market_change_7d : change) - cal.market_change_7d)));
@@ -32,7 +38,7 @@
     return r4(Math.min(model.odds_cap, Math.max(model.odds_floor, sigmoid(z))));
   }
   function band(row, cal, model) {
-    if (!cal.peer_sample || cal.peer_sample.length < 2) return { low: 1, high: 1 };
+    if (!cal.peer_sample || cal.peer_sample.length < 2) return { low: 1, high: 1, p10: 1, p90: 1 };
     const residuals = cal.peer_sample.map((p) => {
       const multiple = has(row, 'size') ? Math.exp(cal.size_curve.intercept + cal.size_curve.slope * Math.log(p.tvl_usd)) / p.tvl_usd : cal.global_multiple;
       const category = cal.categories.find((c) => c.category === p.category);
@@ -48,7 +54,7 @@
       return Math.log(p.mcap_usd / (p.tvl_usd * multiple * cat * growth * seasoning * prior));
     });
     const q = quartiles(residuals);
-    return { low: Math.exp(q.low), high: Math.exp(q.high) };
+    return { low: Math.exp(q.low), high: Math.exp(q.high), p10: Math.exp(quantile(residuals, 0.1)), p90: Math.exp(quantile(residuals, 0.9)) };
   }
 
   function value(row, cal, model) {
@@ -70,15 +76,19 @@
     const implied = Math.max(1, halfUp(valueIfLaunched * issuance));
     const b = band(row, cal, model);
     const low = Math.max(1, halfUp(implied * b.low));
-    return { multiple, growthPct, growth, seasoning, categoryFactor, issuance, valueIfLaunched, implied, low, high: Math.max(low, halfUp(implied * b.high)) };
+    const high = Math.max(low, halfUp(implied * b.high));
+    const p10 = Math.max(1, halfUp(implied * b.p10));
+    return { multiple, growthPct, growth, seasoning, categoryFactor, issuance, valueIfLaunched, implied, low,
+      high, p10: Math.min(p10, low), p90: Math.max(high, halfUp(implied * b.p90)) };
   }
 
   function recompute(board, cal, model) {
     const before = new Map(board.map((r) => [r.slug, r]));
-    const residualBand = board.length ? band(board[0], cal, model) : { low: 1, high: 1 };
+    const residualBand = board.length ? band(board[0], cal, model) : { low: 1, high: 1, p10: 1, p90: 1 };
     const rows = board.map((original) => {
       const v = value(original, cal, model);
       return { ...original, implied_value_usd: v.implied, value_low_usd: v.low, value_high_usd: v.high,
+        value_p10_usd: v.p10, value_p90_usd: v.p90,
         model: { ...original.model, peer_multiple: v.multiple, growth_pct: v.growthPct, growth_multiplier: v.growth,
           seasoning: v.seasoning, category_factor: v.categoryFactor, issuance_odds: v.issuance, value_if_launched_usd: v.valueIfLaunched } };
     }).sort((a, b) => b.implied_value_usd - a.implied_value_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
@@ -87,7 +97,8 @@
     for (const row of rows) {
       const old = before.get(row.slug);
       if (old && row.implied_value_usd === old.implied_value_usd
-        && row.value_low_usd === old.value_low_usd && row.value_high_usd === old.value_high_usd) values += 1;
+        && row.value_low_usd === old.value_low_usd && row.value_high_usd === old.value_high_usd
+        && row.value_p10_usd === old.value_p10_usd && row.value_p90_usd === old.value_p90_usd) values += 1;
       if (old && row.rank === old.rank) ranks += 1;
     }
     return { rows, values_match: values, ranks_match: ranks, band: residualBand,

@@ -130,8 +130,11 @@ td.value { width: 180px; }
 .value-line { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; }
 .value-num { color: var(--amber); font: 600 13px/1 var(--mono); font-variant-numeric: tabular-nums; }
 .value-odds { margin-top: 2px; color: var(--dim); font: 8.5px/1.2 var(--mono); letter-spacing: 0.03em; text-align: right; }
-.value-bar { height: 2px; margin-top: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.06); }
-.value-bar i { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, rgba(242, 181, 68, 0.35), var(--amber)); }
+.value-bar { position: relative; height: 5px; margin-top: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.04); }
+.value-bar b { position: absolute; top: 0; height: 100%; border-radius: 2px; }
+.value-bar .r10 { background: rgba(154, 140, 247, 0.22); }
+.value-bar .r50 { background: rgba(242, 181, 68, 0.28); }
+.value-bar i { position: absolute; left: 0; top: 1px; z-index: 1; display: block; height: 3px; border-radius: 2px; background: var(--amber); }
 .pill {
   display: inline-block; margin-left: 7px; padding: 1.5px 6px; border-radius: 4px;
   font: 9.5px/1.5 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; vertical-align: 1px;

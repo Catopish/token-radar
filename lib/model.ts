@@ -91,6 +91,8 @@ export type SizeMethod = 'ols' | 'huber';
 
 /** The stated coverage of a middle-half band: a band holding the middle half claims 50%. */
 export const STATED_COVERAGE = 0.5;
+/** The stated coverage of the wider band: P10-P90 claims 80% of the caps. */
+export const STATED_COVERAGE_80 = 0.8;
 
 /** One term's held-out test: its error with and without the term, and whether the term earned its place. */
 export interface TermTest {
@@ -101,13 +103,34 @@ export interface TermTest {
   baseline: number;
   candidate: number;
   status: 'kept' | 'rejected';
+  /** Walk-forward miss with and without a value term, beside its leave-one-out figures. */
+  walk_forward_baseline?: number;
+  walk_forward_candidate?: number;
+  /** Held-out Brier and AUC with and without an odds term, the two gates that keep it. */
+  brier_baseline?: number;
+  brier_candidate?: number;
+  auc_baseline?: number | null;
+  auc_candidate?: number | null;
+}
+
+/** The odds model's own walk-forward reading: earlier listings train, later ones test. */
+export interface OddsWalkForward {
+  method: string;
+  records: number;
+  brier: number;
+  logloss: number;
+  auc: number | null;
 }
 
 /** The issuance odds' own held-out record: a probability model, scored by log loss, not by the value miss. */
 export interface OddsValidation {
   method: string;
   records: number;
+  /** The share of the training records that carry a token. */
+  token_share: number;
   folds: number;
+  /** The category shrink chosen by held-out Brier, then AUC, from the grid in the test. */
+  category_shrink: number;
   baseline_logloss: number;
   final_logloss: number;
   brier: number;
@@ -115,17 +138,21 @@ export interface OddsValidation {
   rate: number;
   tests: TermTest[];
   accepted: OddsTerm[];
+  walk_forward: OddsWalkForward;
 }
 
-/** A second held-out reading beside leave-one-out: two deterministic folds over the priced peers. */
+/** A held-out reading beside leave-one-out: two deterministic folds or an earlier-listings walk. */
 export interface CrossValidation {
   method: string;
   folds: number;
   records: number;
   miss_factor: number;
   coverage: number;
+  coverage_80: number;
   /** The coverage a middle-half band claims (0.5), beside the measured coverage. */
   stated_coverage: number;
+  /** The coverage the P10-P90 band claims (0.8), beside its measured coverage. */
+  stated_coverage_80: number;
 }
 
 /** One priced peer's honest held-out reading: the cap the model predicted with that peer removed, and its miss. */
@@ -148,10 +175,17 @@ export interface ModelValidation {
   size_method: SizeMethod;
   miss_factor: number;
   coverage: number;
+  coverage_80: number;
   /** The coverage the middle-half band states (0.5), printed beside the measured coverage. */
   stated_coverage: number;
+  /** The coverage the P10-P90 band states (0.8), printed beside its measured coverage. */
+  stated_coverage_80: number;
   /** A deterministic 2-fold reading beside leave-one-out. */
   cross_validation: CrossValidation;
+  /** An earlier-listings walk-forward reading: each block is scored by a fit that only saw earlier blocks. */
+  walk_forward: CrossValidation;
+  /** The category shrink chosen on held-out data and used by both the value category factor and the odds. */
+  category_shrink: number;
   /** Another protocol's growth substituted for a peer's: a placebo that has to fail to be believed. */
   placebo: TermTest;
   /** Every priced peer's leave-one-out prediction, as plain data for the detail page. */
@@ -160,7 +194,7 @@ export interface ModelValidation {
 }
 
 /** The model's version label: the dashboard names it and board.json carries it. */
-export const MODEL_VERSION = 'peer-radar-3';
+export const MODEL_VERSION = 'peer-radar-5';
 
 /** Rank uncertainty: resample priced peers with replacement and refit the size curve. */
 export const RANK_BOOTSTRAP = { refits: 200, seed: 0x6d2b79f5, lower: 0.05, upper: 0.95 } as const;
@@ -265,6 +299,16 @@ function quartiles(values: number[]): { low: number; high: number } {
   const s = [...values].sort((a, b) => a - b);
   const half = s.length >> 1;
   return { low: median(s.slice(0, half)), high: median(s.slice(s.length - half)) };
+}
+
+/** The linear-interpolated quantile of a non-empty list, used for the P10-P90 band. */
+function quantile(values: number[], q: number): number {
+  if (values.length === 1) return values[0]!;
+  const s = [...values].sort((a, b) => a - b);
+  const at = (s.length - 1) * q;
+  const lo = Math.floor(at);
+  const hi = Math.ceil(at);
+  return s[lo]! + (s[hi]! - s[lo]!) * (at - lo);
 }
 
 const mean = (values: number[]): number => values.reduce((a, b) => a + b, 0) / values.length;
@@ -643,6 +687,8 @@ export interface Calibration {
   size_curve: SizeCurve;
   /** The middle half of the log residuals around the final value chain. */
   band: { low: number; high: number };
+  /** The middle 80% (P10-P90) of the same residuals. */
+  band_80: { low: number; high: number };
   /** The probability model every row's value-if-launched is weighed by. */
   issuance: IssuanceModel;
   market_change_7d: number;
@@ -796,11 +842,12 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL, odd
 
   const typical = preTokenAges.length > 0 ? Math.round(median(preTokenAges)) : null;
   const market_change_7d = changes.length > 0 ? round4(median(changes)) : 0;
-  // The odds read every record in the universe, live and pre-token alike: age and growth predict which
-  // ones carry a token, and that prior is scored separately from the dollar miss.
+  // The odds read every listed record in the universe, live and pre-token alike: age and growth predict
+  // which ones carry a token, and that prior is scored separately from the dollar miss. A record with
+  // no listing date cannot be placed in time, so it cannot train a model about waiting.
   const issuance = fitIssuance(
-    snapshot.protocols.filter(inUniverse).map((p) => {
-      const age = ages.get(p.slug) ?? typical ?? model.seasoning_days;
+    snapshot.protocols.filter((p) => inUniverse(p) && ages.get(p.slug) !== null).map((p) => {
+      const age = ages.get(p.slug)!;
       return {
         age,
         growth: growthPctFrom(p.change_7d, market_change_7d, model),
@@ -831,6 +878,9 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL, odd
     return Math.log(reportedMcap(p)! / pred);
   });
   const bandLog = residuals.length > 0 ? quartiles(residuals) : { low: Math.log(0.5), high: Math.log(2) };
+  const bandLog80 = residuals.length > 0
+    ? { low: quantile(residuals, 0.1), high: quantile(residuals, 0.9) }
+    : { low: Math.log(0.25), high: Math.log(4) };
 
   const oldest = Math.max(-1, ...snapshot.protocols.filter(inUniverse).map((p) => ages.get(p.slug) ?? -1));
   const count = (from: number, to: number | null): Cohort => {
@@ -863,6 +913,7 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL, odd
     categories,
     size_curve,
     band: { low: round4(Math.exp(bandLog.low)), high: round4(Math.exp(bandLog.high)) },
+    band_80: { low: round4(Math.exp(bandLog80.low)), high: round4(Math.exp(bandLog80.high)) },
     issuance,
     market_change_7d,
     market_count: changes.length,
@@ -911,9 +962,18 @@ function rawValue(sample: PeerSample, cal: Calibration, terms: ModelTerms, model
   return sample.tvl_usd * multiple * category * growth * seasoning;
 }
 
-/** The middle half of the residuals the current chain leaves on its own calibration peers. */
-function residualBand(cal: Calibration, terms: ModelTerms, odds: OddsTerms, model: ModelConstants): { low: number; high: number } {
-  if (cal.peer_sample.length < 2) return { low: 1, high: 1 };
+/** One held-out reading: the value and the two bands around it. */
+interface HeldReading {
+  value: number;
+  low: number;
+  high: number;
+  p10: number;
+  p90: number;
+}
+
+/** The middle half and the middle 80% of the residuals the current chain leaves on its own calibration peers. */
+function residualBand(cal: Calibration, terms: ModelTerms, odds: OddsTerms, model: ModelConstants): { low: number; high: number; p10: number; p90: number } {
+  if (cal.peer_sample.length < 2) return { low: 1, high: 1, p10: 1, p90: 1 };
   const residuals = cal.peer_sample.map((p) => {
     const profile: OddsProfile = {
       age: p.age_days,
@@ -927,7 +987,7 @@ function residualBand(cal: Calibration, terms: ModelTerms, odds: OddsTerms, mode
     return Math.log(p.mcap_usd / (rawValue(p, cal, terms, model) * prior));
   });
   const { low, high } = quartiles(residuals);
-  return { low: Math.exp(low), high: Math.exp(high) };
+  return { low: Math.exp(low), high: Math.exp(high), p10: Math.exp(quantile(residuals, 0.1)), p90: Math.exp(quantile(residuals, 0.9)) };
 }
 
 /** The profile fields that do not change when a peer is read out of sample. */
@@ -952,7 +1012,7 @@ function heldOutValue(
   model: ModelConstants,
   fixed: OddsStatic,
   change7d?: number | null,
-): { value: number; low: number; high: number } {
+): HeldReading {
   const change = change7d === undefined ? target.change_7d : change7d;
   const sample: PeerSample = {
     tvl_usd: target.tvl_usd,
@@ -974,23 +1034,31 @@ function heldOutValue(
   const prior = oddsFrom(cal.issuance, profile, odds, model, cal.typical_age_days);
   const value = rawValue(sample, cal, terms, model) * prior;
   const band = residualBand(cal, terms, odds, model);
-  return { value, low: value * band.low, high: value * band.high };
+  return { value, low: value * band.low, high: value * band.high, p10: value * band.p10, p90: value * band.p90 };
 }
 
-/** The median absolute log miss as a factor, and the share of actual caps inside the printed band. */
-function heldOutScore(targets: SnapshotProtocol[], readings: Map<string, { value: number; low: number; high: number }>): { miss: number; coverage: number } {
+/** The median absolute log miss as a factor, and the share of caps inside each stated band. */
+function heldOutScore(targets: SnapshotProtocol[], readings: Map<string, HeldReading>): { miss: number; coverage: number; coverage_80: number } {
   const misses: number[] = [];
   let inside = 0;
+  let inside80 = 0;
   for (const t of targets) {
     const reading = readings.get(t.slug)!;
     const actual = reportedMcap(t)!;
     misses.push(Math.abs(Math.log(actual / reading.value)));
     if (actual >= reading.low && actual <= reading.high) inside += 1;
+    if (actual >= reading.p10 && actual <= reading.p90) inside80 += 1;
   }
   return {
     miss: round4(misses.length > 0 ? Math.exp(median(misses)) : 1),
     coverage: round4(targets.length > 0 ? inside / targets.length : 0),
+    coverage_80: round4(targets.length > 0 ? inside80 / targets.length : 0),
   };
+}
+
+/** A walk-forward score over exactly the peers the walk actually tested. */
+function walkForwardScore(peers: SnapshotProtocol[], readings: Map<string, HeldReading>): { miss: number; coverage: number; coverage_80: number } {
+  return heldOutScore(peers.filter((p) => readings.has(p.slug)), readings);
 }
 
 /** ROC AUC from out-of-sample scores; tied positive/negative pairs count as half a win. */
@@ -1004,14 +1072,15 @@ export function rocAuc(scores: ReadonlyArray<{ score: number; label: number }>):
   return round4(wins / comparisons);
 }
 
-/** The issuance model's own held-out record, by five folds over every record in the universe. */
+/** The issuance model's own held-out record, by five folds over every comparable listed record, plus a walk-forward reading. */
 function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstants): OddsValidation {
   const parents = parentRecordSlugs(snapshot);
   const records = snapshot.protocols
-    .filter(inUniverse)
+    .filter((p) => inUniverse(p) && p.listed_at !== null)
     .map((p) => ({
       slug: p.slug,
-      age: ageDays(snapshot.as_of, p.listed_at) ?? cal.typical_age_days ?? model.seasoning_days,
+      listed_at: p.listed_at!,
+      age: ageDays(snapshot.as_of, p.listed_at)!,
       growth: growthPctFrom(p.change_7d, cal.market_change_7d, model),
       live: (isPreToken(p) ? 0 : 1) as 0 | 1,
       log_tvl: Math.log(Math.max(1, p.tvl_usd)),
@@ -1023,14 +1092,15 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
     .sort((a, b) => bySlugAsc(a.slug, b.slug));
   const rate = records.length > 0 ? records.filter((r) => r.live === 1).length / records.length : 0;
   const cache = new Map<string, number[]>();
-  const fold = (terms: OddsTerms): number[] => {
-    const key = ODDS_FEATURES.map((feature) => (terms[feature] ? '1' : '0')).join('');
+  const fold = (terms: OddsTerms, shrink: number): number[] => {
+    const key = `${ODDS_FEATURES.map((feature) => (terms[feature] ? '1' : '0')).join('')}|${shrink}`;
     const cached = cache.get(key);
     if (cached !== undefined) return cached;
     const predictions = new Array<number>(records.length).fill(rate);
+    const fittedModel = { ...model, category_shrink: shrink };
     for (let k = 0; k < model.odds_folds; k++) {
       const train = records.filter((_, i) => i % model.odds_folds !== k);
-      const fitted = fitIssuance(train, terms, model);
+      const fitted = fitIssuance(train, terms, fittedModel);
       for (let i = 0; i < records.length; i++) {
         if (i % model.odds_folds !== k) continue;
         const record = records[i]!;
@@ -1049,7 +1119,7 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
     cache.set(key, predictions);
     return predictions;
   };
-  const score = (predictions: number[]): { logloss: number; brier: number } => {
+  const score = (predictions: number[]): { logloss: number; brier: number; auc: number | null } => {
     let ll = 0;
     let br = 0;
     for (let i = 0; i < records.length; i++) {
@@ -1058,7 +1128,11 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
       ll -= y === 1 ? Math.log(p) : Math.log(1 - p);
       br += (p - y) ** 2;
     }
-    return { logloss: round4(records.length > 0 ? ll / records.length : 0), brier: round4(records.length > 0 ? br / records.length : 0) };
+    return {
+      logloss: round4(records.length > 0 ? ll / records.length : 0),
+      brier: round4(records.length > 0 ? br / records.length : 0),
+      auc: rocAuc(records.map((r, i) => ({ score: predictions[i]!, label: r.live }))),
+    };
   };
   const constant = new Array<number>(records.length).fill(rate);
   const baseline = score(constant);
@@ -1067,54 +1141,120 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
   let currentTerms: OddsTerms = NO_ODDS;
   let currentScore = baseline;
   let currentPredictions = constant;
+  let shrinkNow = model.category_shrink;
+  const population = 'every comparable listed record in the universe';
 
-  // Age first: it is the incumbent column. Then each candidate is offered to the model that the
-  // earlier tests left standing, and stays only on a strictly lower held-out log loss.
+  // Age is offered like every other term: it stays only if Brier falls and AUC rises on held-out folds.
   const ageTerms: OddsTerms = { ...NO_ODDS, age: true };
-  const agePredictions = fold(ageTerms);
+  const agePredictions = fold(ageTerms, shrinkNow);
   const ageScore = score(agePredictions);
-  // Age is the incumbent column and stays by policy; its figures still show whether it paid for itself.
+  const ageKept = ageScore.brier < baseline.brier - 1e-9 && ageScore.auc !== null &&
+    baseline.auc !== null && ageScore.auc > baseline.auc + 1e-9;
   tests.push({
     term: 'age',
     metric: 'logloss',
-    population: 'every record in the universe',
+    population,
     peers: records.length,
     baseline: baseline.logloss,
     candidate: ageScore.logloss,
-    status: 'kept',
+    status: ageKept ? 'kept' : 'rejected',
+    brier_baseline: baseline.brier,
+    brier_candidate: ageScore.brier,
+    auc_baseline: baseline.auc,
+    auc_candidate: ageScore.auc,
   });
-  currentTerms = ageTerms;
-  currentScore = ageScore;
-  currentPredictions = agePredictions;
-  accepted.push('age');
+  if (ageKept) {
+    currentTerms = ageTerms;
+    currentScore = ageScore;
+    currentPredictions = agePredictions;
+    accepted.push('age');
+  }
+
+  // Each candidate is offered to the model the earlier tests left standing and stays only when both
+  // the held-out Brier and the held-out AUC improve. The category shrink is chosen on the same folds.
+  const SHRINK_GRID = [1, 3, 6, 10] as const;
   for (const term of ['growth', 'log_tvl', 'category', 'chains', 'parent', 'watchlist'] as const) {
     const candidateTerms: OddsTerms = { ...currentTerms, [term]: true };
-    const candidatePredictions = fold(candidateTerms);
-    const candidate = score(candidatePredictions);
+    let candidatePredictions = fold(candidateTerms, shrinkNow);
+    let candidate = score(candidatePredictions);
+    let chosenShrink = shrinkNow;
+    if (term === 'category') {
+      for (const shrink of SHRINK_GRID) {
+        const predictions = fold(candidateTerms, shrink);
+        const scored = score(predictions);
+        const better = scored.brier < candidate.brier - 1e-9 ||
+          (Math.abs(scored.brier - candidate.brier) <= 1e-9 && (scored.auc ?? 0) > (candidate.auc ?? 0));
+        if (better) {
+          candidate = scored;
+          candidatePredictions = predictions;
+          chosenShrink = shrink;
+        }
+      }
+    }
     // The watchlist is the label's own rule (it removes every record that carries a token), so its
     // gain is selection leakage, not a protocol feature. It is measured for the record and never kept.
     const leak = term === 'watchlist';
-    const kept = !leak && candidate.logloss < currentScore.logloss - 1e-9;
+    const kept = !leak && candidate.brier < currentScore.brier - 1e-9 && candidate.auc !== null &&
+      currentScore.auc !== null && candidate.auc > currentScore.auc + 1e-9;
     tests.push({
       term,
       metric: 'logloss',
-      population: leak ? 'every record in the universe; the watchlist is the label\'s own rule' : 'every record in the universe',
+      population: leak ? `${population}; the watchlist is the label's own rule` : population,
       peers: records.length,
       baseline: currentScore.logloss,
       candidate: candidate.logloss,
       status: kept ? 'kept' : 'rejected',
+      brier_baseline: currentScore.brier,
+      brier_candidate: candidate.brier,
+      auc_baseline: currentScore.auc,
+      auc_candidate: candidate.auc,
     });
     if (kept) {
       currentTerms = candidateTerms;
       currentScore = candidate;
       currentPredictions = candidatePredictions;
+      if (term === 'category') shrinkNow = chosenShrink;
       accepted.push(term);
     }
   }
+
+  // Walk forward: sort by listing date, train on each earlier quarter, test the next one. No later
+  // record ever helps price an earlier one.
+  const ordered = [...records].sort((a, b) => Date.parse(a.listed_at) - Date.parse(b.listed_at) || bySlugAsc(a.slug, b.slug));
+  const block = Math.max(1, Math.ceil(ordered.length / 4));
+  let wfLogloss = 0;
+  let wfBrier = 0;
+  let wfCount = 0;
+  const wfScores: Array<{ score: number; label: number }> = [];
+  const wfModel = { ...model, category_shrink: shrinkNow };
+  for (let k = 1; k < 4; k++) {
+    const train = ordered.slice(0, k * block);
+    const held = ordered.slice(k * block, (k + 1) * block);
+    if (train.length === 0 || held.length === 0) continue;
+    const fitted = fitIssuance(train, currentTerms, wfModel);
+    for (const record of held) {
+      const p = Math.min(model.odds_cap, Math.max(model.odds_floor, oddsProbability(fitted, {
+        age: record.age,
+        growth: record.growth,
+        log_tvl: record.log_tvl,
+        chains: record.chains,
+        category: record.category,
+        parent: record.parent,
+        watchlist: record.watchlist,
+      }, currentTerms)));
+      wfLogloss -= record.live === 1 ? Math.log(p) : Math.log(1 - p);
+      wfBrier += (p - record.live) ** 2;
+      wfCount += 1;
+      wfScores.push({ score: p, label: record.live });
+    }
+  }
+
   return {
-    method: `five-fold held-out logistic: each record is scored by a fit that never saw it; a term stays only if its log loss is strictly lower (${model.odds_folds} folds)`,
+    method: `five-fold held-out logistic on ${records.length} comparable listed records: each record is scored by a fit that never saw it; a term stays only if held-out Brier falls and AUC rises (${model.odds_folds} folds)`,
     records: records.length,
+    token_share: round4(rate),
     folds: model.odds_folds,
+    category_shrink: shrinkNow,
     baseline_logloss: baseline.logloss,
     final_logloss: currentScore.logloss,
     brier: score(currentPredictions).brier,
@@ -1122,6 +1262,13 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
     rate: round4(rate),
     tests,
     accepted,
+    walk_forward: {
+      method: 'walk-forward: comparable records sorted by listed_at, the first three quarters train earlier blocks and each next quarter is scored by a fit that only saw listings before it',
+      records: wfCount,
+      brier: round4(wfCount > 0 ? wfBrier / wfCount : 0),
+      logloss: round4(wfCount > 0 ? wfLogloss / wfCount : 0),
+      auc: rocAuc(wfScores),
+    },
   };
 }
 
@@ -1130,6 +1277,42 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
  * term held at `terms`. Both the least-squares and the Huber curve are read this way, so the method
  * that wins is the method that generalises, not the one that fits its own peers better.
  */
+
+/**
+ * Walk-forward value readings: sort the listed peers by listing date, split them into four blocks,
+ * train on every earlier block and score the next one. The training snapshot is cut at the held
+ * block's first listing date, so no later record reaches an earlier prediction.
+ */
+function walkForwardValueReadings(
+  snapshot: Snapshot,
+  peers: SnapshotProtocol[],
+  terms: ModelTerms,
+  odds: OddsTerms,
+  model: ModelConstants,
+  fixed: Map<string, OddsStatic>,
+  sizeMethod: SizeMethod,
+): { readings: Map<string, HeldReading>; records: number } {
+  const ordered = peers
+    .filter((p) => p.listed_at !== null)
+    .sort((a, b) => Date.parse(a.listed_at!) - Date.parse(b.listed_at!) || bySlugAsc(a.slug, b.slug));
+  const block = Math.max(1, Math.ceil(ordered.length / 4));
+  const readings = new Map<string, HeldReading>();
+  for (let k = 1; k < 4; k++) {
+    const held = ordered.slice(k * block, (k + 1) * block);
+    if (held.length === 0) continue;
+    const boundary = Date.parse(held[0]!.listed_at!);
+    const train = {
+      ...snapshot,
+      protocols: snapshot.protocols.filter((p) => p.listed_at !== null && Date.parse(p.listed_at) < boundary),
+    };
+    const cal = calibrate(train, model, odds, sizeMethod);
+    for (const target of held) {
+      readings.set(target.slug, heldOutValue(target, snapshot.as_of, cal, terms, odds, model, fixed.get(target.slug)!));
+    }
+  }
+  return { readings, records: readings.size };
+}
+
 function sizeCurveMiss(
   snapshot: Snapshot,
   peers: SnapshotProtocol[],
@@ -1177,6 +1360,9 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
 
   const full = calibrate(snapshot, model, ALL_ODDS, 'ols');
   const oddsValidation = validateOdds(snapshot, full, model);
+  // The shrink the odds chose on held-out folds becomes the one shrink both the odds and the value
+  // category factor use, so a term is never tuned one way for one page and another way for another.
+  model = { ...model, category_shrink: oddsValidation.category_shrink };
   const acceptedOdds = new Set(oddsValidation.accepted);
   const oddsTerms: OddsTerms = {
     age: acceptedOdds.has('age'),
@@ -1211,6 +1397,16 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
     return out;
   };
 
+  const wfCache = new Map<string, { readings: Map<string, HeldReading>; records: number }>();
+  const walkFor = (terms: ModelTerms): { readings: Map<string, HeldReading>; records: number } => {
+    const key = (['size', 'category', 'growth', 'seasoning'] as const).map((term) => (terms[term] ? '1' : '0')).join('');
+    const cached = wfCache.get(key);
+    if (cached !== undefined) return cached;
+    const result = walkForwardValueReadings(snapshot, peers, terms, oddsTerms, model, fixed, sizeMethod);
+    wfCache.set(key, result);
+    return result;
+  };
+
   const accepted: ModelTerm[] = [];
   const termsNow = (): ModelTerms => ({
     size: accepted.includes('size'),
@@ -1220,10 +1416,14 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
   });
   const tests: TermTest[] = [];
 
-  // The size curve against the flat multiple.
+  // The size curve against the flat multiple, on leave-one-out and walk-forward together.
   {
     const baseline = heldOutScore(peers, readingsFor({ size: false, category: false, growth: false, seasoning: false }));
     const candidate = heldOutScore(peers, readingsFor(sizeOnly));
+    const wfBaseline = walkForwardScore(peers, walkFor({ size: false, category: false, growth: false, seasoning: false }).readings);
+    const wfCandidate = walkForwardScore(peers, walkFor(sizeOnly).readings);
+    // Leave-one-out selects the term. Walk-forward is printed beside it but not used to select: a term
+    // fitted on only the earlier priced peers is too unstable to outvote the full peer set.
     const kept = candidate.miss < baseline.miss - 1e-9;
     if (kept) accepted.push('size');
     tests.push({
@@ -1234,6 +1434,8 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
       baseline: baseline.miss,
       candidate: candidate.miss,
       status: kept ? 'kept' : 'rejected',
+      walk_forward_baseline: wfBaseline.miss,
+      walk_forward_candidate: wfCandidate.miss,
     });
   }
 
@@ -1255,6 +1457,8 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
     const candidateTerms: ModelTerms = { ...baselineTerms, [term]: true };
     const baseline = heldOutScore(peers, readingsFor(baselineTerms));
     const candidate = heldOutScore(peers, readingsFor(candidateTerms));
+    const wfBaseline = walkForwardScore(peers, walkFor(baselineTerms).readings);
+    const wfCandidate = walkForwardScore(peers, walkFor(candidateTerms).readings);
     const kept = candidate.miss < baseline.miss - 1e-9;
     if (kept) accepted.push(term);
     tests.push({
@@ -1265,12 +1469,16 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
       baseline: baseline.miss,
       candidate: candidate.miss,
       status: kept ? 'kept' : 'rejected',
+      walk_forward_baseline: wfBaseline.miss,
+      walk_forward_candidate: wfCandidate.miss,
     });
   }
 
   const finalTerms = termsNow();
   const finalReadings = readingsFor(finalTerms);
   const final = heldOutScore(peers, finalReadings);
+  const wfFinal = walkFor(finalTerms);
+  const walkForward = walkForwardScore(peers, wfFinal.readings);
   const peer_predictions: PeerPrediction[] = peers.map((target) => {
     const reading = finalReadings.get(target.slug)!;
     const actual = reportedMcap(target)!;
@@ -1298,39 +1506,62 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
   }
   const foldScore = heldOutScore(peers, foldReadings);
 
-  // A placebo: hand each peer the next peer's growth. If the growth term is real, this must lose.
+  // A placebo: hand each peer the opposite of a shuffled other peer's growth. A real growth signal must lose.
   const placeboReadings = new Map<string, { value: number; low: number; high: number }>();
+  const order = peers.map((_, i) => i);
+  let shuffle = 0x9e3779b9;
+  for (let i = order.length - 1; i > 0; i--) {
+    shuffle = (Math.imul(shuffle, 1664525) + 1013904223) >>> 0;
+    const j = shuffle % (i + 1);
+    [order[i], order[j]] = [order[j]!, order[i]!];
+  }
   for (let i = 0; i < peers.length; i++) {
     const target = peers[i]!;
-    const other = peers[(i + 1) % peers.length]!;
+    const other = peers[order[i]!]!;
+    const wrong = other.change_7d === null ? null : -other.change_7d;
     placeboReadings.set(
       target.slug,
-      heldOutValue(target, snapshot.as_of, calibrations.get(target.slug)!, finalTerms, oddsTerms, model, fixed.get(target.slug)!, other.change_7d),
+      heldOutValue(target, snapshot.as_of, calibrations.get(target.slug)!, finalTerms, oddsTerms, model, fixed.get(target.slug)!, wrong),
     );
   }
   const placeboScore = heldOutScore(peers, placeboReadings);
 
   return {
-    method: 'leave-one-out: each priced peer is read with itself removed; a value term stays only if its median absolute log miss is strictly lower. The odds are scored separately by five-fold held-out log loss. A deterministic two-fold reading and a growth placebo are reported beside them.',
+    method: 'leave-one-out: each priced peer is read with itself removed; a value term stays only if its median absolute log miss is strictly lower. Walk-forward and a deterministic two-fold reading are reported beside it; the odds are scored separately by five-fold held-out Brier and AUC, with a shuffled-growth placebo reported too.',
     peers: peers.length,
     value_tests: tests,
     accepted_value: accepted,
     size_method: sizeMethod,
     miss_factor: final.miss,
     coverage: final.coverage,
+    coverage_80: final.coverage_80,
     stated_coverage: STATED_COVERAGE,
+    stated_coverage_80: STATED_COVERAGE_80,
     cross_validation: {
       method: 'two-fold held-out: the sorted priced peers are split by position; each half is priced by a calibration fitted without it',
       folds: 2,
       records: peers.length,
       miss_factor: foldScore.miss,
       coverage: foldScore.coverage,
+      coverage_80: foldScore.coverage_80,
       stated_coverage: STATED_COVERAGE,
+      stated_coverage_80: STATED_COVERAGE_80,
     },
+    walk_forward: {
+      method: 'walk-forward: priced peers sorted by listed_at; each quarter is priced by a calibration fitted only on protocols listed earlier',
+      folds: 3,
+      records: wfFinal.records,
+      miss_factor: walkForward.miss,
+      coverage: walkForward.coverage,
+      coverage_80: walkForward.coverage_80,
+      stated_coverage: STATED_COVERAGE,
+      stated_coverage_80: STATED_COVERAGE_80,
+    },
+    category_shrink: oddsValidation.category_shrink,
     placebo: {
       term: 'growth placebo',
       metric: 'miss',
-      population: 'every priced peer, another peer\'s growth substituted',
+      population: 'every priced peer, the opposite of another peer\'s growth substituted',
       peers: peers.length,
       baseline: final.miss,
       candidate: placeboScore.miss,
@@ -1417,18 +1648,23 @@ export function impliedValue(
   terms: ModelTerms = ALL_TERMS,
   oddsTerms: OddsTerms = ALL_ODDS,
   parent?: 0 | 1,
-): ModelInputs & { implied_value_usd: number; value_low_usd: number; value_high_usd: number } {
+): ModelInputs & { implied_value_usd: number; value_low_usd: number; value_high_usd: number; value_p10_usd: number; value_p90_usd: number } {
   const inputs = modelInputs(p, asOf, cal, model, terms, oddsTerms, parent);
   const implied_value_usd = Math.max(1, roundHalfUp(inputs.value_if_launched_usd * inputs.issuance_odds));
   const band = residualBand(cal, terms, oddsTerms, model);
   const value_low_usd = Math.max(1, roundHalfUp(implied_value_usd * band.low));
+  const value_p10_usd = Math.max(1, roundHalfUp(implied_value_usd * band.p10));
+  const value_high_usd = Math.max(value_low_usd, roundHalfUp(implied_value_usd * band.high));
+  const value_p90_usd = Math.max(value_high_usd, roundHalfUp(implied_value_usd * band.p90));
   return {
     ...inputs,
     implied_value_usd,
-    // The ends are the middle half of the model's own residuals under the same terms, cut to whole
-    // dollars. A dollar is the smallest value the page will print: a lower end is never "$0".
+    // The ends are the middle half and the middle 80% of the model's own residuals under the same
+    // terms, cut to whole dollars. A dollar is the smallest value the page will print: no lower end is "$0".
     value_low_usd,
-    value_high_usd: Math.max(value_low_usd, roundHalfUp(implied_value_usd * band.high)),
+    value_high_usd,
+    value_p10_usd: Math.min(value_p10_usd, value_low_usd),
+    value_p90_usd,
   };
 }
 
@@ -1454,6 +1690,8 @@ export interface BoardRow {
   implied_value_usd: number;
   value_low_usd: number;
   value_high_usd: number;
+  value_p10_usd: number;
+  value_p90_usd: number;
   model: ModelInputs;
   terms_applied: ModelTerm[];
   odds_applied: OddsTerm[];
@@ -1602,6 +1840,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, te
     implied_value_usd: v.implied_value_usd,
     value_low_usd: v.value_low_usd,
     value_high_usd: v.value_high_usd,
+    value_p10_usd: v.value_p10_usd,
+    value_p90_usd: v.value_p90_usd,
     model: {
       peer_multiple: v.peer_multiple,
       peer_median: v.peer_median,
@@ -1657,8 +1897,9 @@ export function setAsideRows(snapshot: Snapshot): SetAsideRow[] {
 export function buildRadar(
   snapshot: Snapshot,
   model: ModelConstants = MODEL,
-): { board: BoardRow[]; live: LiveRow[]; setAside: SetAsideRow[]; calibration: Calibration; validation: ModelValidation; terms: ModelTerms; oddsTerms: OddsTerms; sizeMethod: SizeMethod } {
+): { board: BoardRow[]; live: LiveRow[]; setAside: SetAsideRow[]; calibration: Calibration; validation: ModelValidation; terms: ModelTerms; oddsTerms: OddsTerms; sizeMethod: SizeMethod; model: ModelConstants } {
   const validation = validateModel(snapshot, model);
+  const tunedModel: ModelConstants = { ...model, category_shrink: validation.category_shrink };
   const terms: ModelTerms = {
     size: validation.accepted_value.includes('size'),
     category: validation.accepted_value.includes('category'),
@@ -1677,13 +1918,14 @@ export function buildRadar(
   };
   const sizeMethod = validation.size_method;
   return {
-    board: buildBoard(snapshot, model, terms, oddsTerms, sizeMethod),
+    board: buildBoard(snapshot, tunedModel, terms, oddsTerms, sizeMethod),
     live: liveRows(snapshot),
     setAside: setAsideRows(snapshot),
-    calibration: calibrate(snapshot, model, oddsTerms, sizeMethod),
+    calibration: calibrate(snapshot, tunedModel, oddsTerms, sizeMethod),
     validation,
     terms,
     oddsTerms,
     sizeMethod,
+    model: tunedModel,
   };
 }

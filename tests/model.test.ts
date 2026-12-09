@@ -533,3 +533,59 @@ test('validateModel: every priced peer carries its held-out prediction as plain 
   const medLog = logs.length % 2 === 1 ? logs[mid]! : (logs[mid - 1]! + logs[mid]!) / 2;
   assert.ok(Math.abs(medLog - Math.log(v.miss_factor)) < 0.001, `${medLog} vs ${Math.log(v.miss_factor)}`);
 });
+
+test('walk-forward: compatibility records are fitted earlier and tested later, beside leave-one-out and 2-fold', () => {
+  const v = candidateValidation();
+  const checks = [
+    { records: v.peers, miss_factor: v.miss_factor, coverage: v.coverage, coverage_80: v.coverage_80,
+      stated_coverage: v.stated_coverage, stated_coverage_80: v.stated_coverage_80 },
+    v.cross_validation,
+    v.walk_forward,
+  ];
+  for (const check of checks) {
+    assert.ok(check.records > 10, `records ${check.records}`);
+    assert.ok(check.miss_factor > 1 && check.miss_factor < 100, `miss ${check.miss_factor}`);
+    assert.ok(check.coverage >= 0 && check.coverage <= 1);
+    assert.ok(check.coverage_80 >= 0 && check.coverage_80 <= 1);
+    assert.equal(check.stated_coverage, 0.5);
+    assert.equal(check.stated_coverage_80, 0.8);
+  }
+  assert.match(v.walk_forward.method, /listed earlier/i);
+  assert.ok(v.walk_forward.records < v.peers, 'the first walk-forward block trains, so it is not tested');
+  assert.ok(v.walk_forward.miss_factor > 0);
+});
+
+test('odds: only comparable listed records train the model, and every kept term improves Brier and AUC', () => {
+  const v = candidateValidation();
+  const snap = candidateSnapshot();
+  const listed = snap.protocols.filter((p) => p.listed_at !== null).length;
+  assert.equal(v.odds.records, listed);
+  assert.ok(v.odds.token_share > 0 && v.odds.token_share < 1);
+  assert.ok(v.odds.category_shrink > 0, 'the category shrink is chosen on held-out data');
+  for (const t of v.odds.tests) {
+    assert.equal(typeof t.brier_candidate, 'number', `${t.term} prints Brier`);
+    assert.equal(typeof t.auc_candidate, 'number', `${t.term} prints AUC`);
+    if (t.status === 'kept') {
+      assert.ok(t.brier_candidate < t.brier_baseline, `${t.term} Brier did not improve`);
+      assert.ok(t.auc_candidate > t.auc_baseline, `${t.term} AUC did not improve`);
+    }
+  }
+  assert.ok(v.odds.walk_forward.records > 0);
+  assert.ok(v.odds.walk_forward.auc > 0.5);
+});
+
+test('value rows carry a middle-half band and a wider P10-P90 band, both ordered around the value', () => {
+  const snap = candidateSnapshot();
+  const cal = calibrate(snap);
+  const pre = snap.protocols.filter((p) => p.listed_at !== null && p.mcap_usd === null).slice(0, 20);
+  assert.ok(pre.length > 0);
+  for (const p of pre) {
+    const v = impliedValue(p, snap.as_of, cal, MODEL, ALL_TERMS, ALL_ODDS);
+    assert.ok(v.value_low_usd <= v.implied_value_usd, p.slug);
+    assert.ok(v.value_high_usd >= v.implied_value_usd, p.slug);
+    assert.ok(v.value_p10_usd <= v.value_low_usd, p.slug);
+    assert.ok(v.value_p90_usd >= v.value_high_usd, p.slug);
+  }
+  assert.ok(cal.band_80.low < cal.band.low);
+  assert.ok(cal.band_80.high > cal.band.high);
+});

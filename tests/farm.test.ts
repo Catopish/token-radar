@@ -73,8 +73,9 @@ test('farmEconomics: verdicts charge 5% risk-free carry and require at least $25
   assert.equal(thin.risk_free_apy, 0.05);
   assert.ok(Math.abs(thin.capital_cost_usd - thin.position_usd * 0.05 * thin.hold_days / 365) < 1e-9);
   assert.equal(thin.min_hourly_usd, 25);
-  assert.ok(thin.net_usd < 0);
-  assert.equal(thin.verdict, 'skip');
+  assert.ok(thin.net_after_carry_usd < 0);
+  assert.ok(thin.net_fees_usd > 0);
+  assert.equal(thin.verdict, 'marginal');
 
   const marginal = farmEconomics({ ...base, implied_value_usd: 300_000_000, chains: ['Base'] });
   assert.ok(marginal.net_per_hour_usd >= 25 && marginal.net_per_hour_usd < 100);
@@ -222,4 +223,21 @@ test('farmSteps: the capital and the hold follow the record, not the name', () =
   assert.match(young, /295 days/);
   const other = farmSteps({ ...base, name: 'Othername' }).join('\n');
   assert.equal(other, farmSteps(base).join('\n').replaceAll('Zephyr', 'Othername'));
+});
+
+test('farm economics: cash net of fees and net after carry are both carried, and the verdict uses both', () => {
+  const cashPositive = farmEconomics({ ...base, implied_value_usd: 70_000_000, chains: ['Base'] });
+  assert.ok(cashPositive.net_fees_usd > 0, 'the drop covers gas');
+  assert.ok(cashPositive.net_after_carry_usd < 0, 'carry turns it negative');
+  assert.equal(cashPositive.verdict, 'marginal', 'carry downgrades but does not decide the cash verdict alone');
+  assert.equal(cashPositive.net_usd, cashPositive.net_after_carry_usd);
+  assert.ok(cashPositive.capital_cost_usd > 0);
+
+  const noCash = farmEconomics({ ...base, implied_value_usd: 1_000_000 });
+  assert.ok(noCash.net_fees_usd < 0);
+  assert.equal(noCash.verdict, 'skip');
+
+  const atLeast = farmEconomics({ ...base, implied_value_usd: 6_000_000_000, chains: ['Base'] });
+  assert.ok(atLeast.net_after_carry_usd > 0);
+  assert.equal(atLeast.verdict, 'farm now');
 });

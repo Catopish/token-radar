@@ -1,5 +1,4 @@
-/* Token Radar: one data script, no framework, no network. Four hash routes: the ranked board,
-   one protocol's detail and farm plan, the model's held-out checks, and the two sets kept apart. */
+/* Token Radar: one script, no framework, no network. */
 
 const R = window.RADAR;
 const view = document.getElementById('view');
@@ -118,14 +117,14 @@ if (!R) {
   ];
 
   const TITLES = {
-    all: ['The board', 'Every pre-token protocol the rule keeps, ranked by what its record says a token would be worth.'],
-    watchlist: ['The watchlist', 'The protocols the competition names, ranked by implied value like any other row.'],
-    'below-floor': ['Below the floor', 'Records under the watchlist floor: the radar found these, the list does not name them.'],
-    young: ['Under a year', 'Listed within the last year, where a token, if one comes, comes soonest: seasoning holds their value back.'],
-    twins: ['TVL twins', 'Records whose TVL matches another to within a tenth of a per cent: the snapshot may count one position twice.'],
-    'farm-now': ['Farm now', 'Rows whose farm arithmetic nets at least $100 an hour of hands-on time, sorted by that rate.'],
-    marginal: ['Marginal', 'Rows that pay $25 to $100 an hour of hands-on time: worth it only if you already hold the asset.'],
-    skip: ['Skip', 'Rows whose expected drop does not cover gas and the capital tied up, or that net under $25 an hour.'],
+    all: ['The board', 'Every pre-token protocol the rule keeps, ranked by what its record says a token is worth.'],
+    watchlist: ['The watchlist', 'The protocols the competition names, ranked by implied value like any row.'],
+    'below-floor': ['Below the floor', 'Under the watchlist floor: the radar found these, the list does not name them.'],
+    young: ['Under a year', 'Listed within the last year, where a token comes soonest: seasoning holds value back.'],
+    twins: ['TVL twins', 'TVL matches another record within a tenth of a per cent: the snapshot may count it twice.'],
+    'farm-now': ['Farm now', 'Rows whose net after carry reaches $100 an hour of hands-on time.'],
+    marginal: ['Marginal', 'Cash covers gas, but after carry the plan is under $100 an hour.'],
+    skip: ['Skip', 'Rows whose expected drop does not cover gas.'],
   };
 
   const modes = document.getElementById('modes');
@@ -152,7 +151,7 @@ if (!R) {
   }
 
 
-  /** The tags a row carries; a view that is all one tag (every row a watchlist row, say) says it once, above. */
+  /** The tags a row carries. */
   function pills(row, filterKey) {
     const out = [];
     if (row.on_watchlist && filterKey !== 'watchlist') out.push(h('span', { class: 'pill wl' }, 'watchlist'));
@@ -162,8 +161,12 @@ if (!R) {
   }
 
   function rowNode(row, filterKey) {
-    const bar = h('div', { class: 'value-bar', title: 'bar length: value against the board\'s top row' }, h('i',
-      { style: `width:${Math.max(1.5, (row.implied_value_usd / maxValue) * 100).toFixed(1)}%` }));
+    const pctOf = (v) => `${Math.max(0, Math.min(100, (v / maxValue) * 100)).toFixed(1)}%`;
+    const t = `mid ${usd(row.value_low_usd)}–${usd(row.value_high_usd)} · P10–90 ${usd(row.value_p10_usd)}–${usd(row.value_p90_usd)}`;
+    const bar = h('div', { class: 'value-bar', title: t },
+      h('b', { class: 'r10', style: `left:${pctOf(row.value_p10_usd)};width:${pctOf(row.value_p90_usd - row.value_p10_usd)}` }),
+      h('b', { class: 'r50', style: `left:${pctOf(row.value_low_usd)};width:${pctOf(row.value_high_usd - row.value_low_usd)}` }),
+      h('i', { style: `width:${Math.max(1.5, (row.implied_value_usd / maxValue) * 100).toFixed(1)}%` }));
     return h(
       'tr',
       { class: row.rank <= 3 ? 'top' : null, onclick: () => (location.hash = `#/detail/${row.slug}`), tabindex: 0,
@@ -182,7 +185,7 @@ if (!R) {
       h('td', { class: 'num' }, age(row.age_days)),
       h('td', { class: 'farm-cell' },
         h('span', { class: `verdict ${verdictClass(row.farm.verdict)}` }, row.farm.verdict),
-        h('span', { class: 'rate' }, perHour(row.farm.net_per_hour_usd)),
+        h('span', { class: 'rate' }, `${money2(row.farm.net_fees_usd)} net of fees`),
         h('span', { class: 'be' }, row.farm.break_even_drop_share === null ? 'BE —' : `BE ${(row.farm.break_even_drop_share * 100).toFixed(0)}% drop`)),
       h('td', { class: 'value' }, h('div', { class: 'value-line' }, h('span', { class: 'value-num' }, usd(row.implied_value_usd))), h('div',
         { class: 'value-odds' }, `${Math.round(row.model.issuance_odds * 100)}% launch odds`), bar),
@@ -254,7 +257,7 @@ if (!R) {
       h('div', { class: 'board', style: 'margin-top:6px' }, table));
   }
 
-  /** The board-file check: both hashes are computed here, over data.js and over the rendered rows. */
+  /** The board-file check: both hashes are computed here. */
   let boardCheckNode = null;
   function checkBoard(table, shown) {
     if (boardCheckNode === null) return;
@@ -285,7 +288,7 @@ if (!R) {
         `${audit.ranks_match}/${board.length} ranks · checksum ${payload === expected ? 'matches' : 'DIFFERS'}`;
   }
 
-  /** 758 = ranked + token-bearing + set aside, with the reason each set-aside, and the file check beside it. */
+  /** 758 = ranked + token-bearing + set aside, with the reason each was set aside. */
   function accountingBar() {
     const a = R.accounting;
     boardCheckNode = h('div', { class: 'board-check' }, 'checking board.json…');
@@ -300,15 +303,19 @@ if (!R) {
       boardCheckNode);
   }
 
-  /** The evidence above the board: the model's held-out quality and the rank intervals beside the rows. */
+  /** The evidence above the board: held-out quality and rank intervals. */
   function strip() {
     const v = R.validation;
+    const counts = board.reduce((a, r) => { a[r.farm.verdict] += 1; return a; }, { 'farm now': 0, marginal: 0, skip: 0 });
+    const n = (x) => Math.round(x * 100);
     const cards = [
-      ['Held-out miss', `×${v.miss_factor.toFixed(1)}`, `${whole(v.peers)} priced peers · leave-one-out`, '#/model'],
-      ['Band coverage', `${Math.round(v.coverage * 100)}%`, `stated ${Math.round(v.stated_coverage * 100)}% middle-half · measured held out`, '#/model'],
-      ['Odds AUC', v.odds.auc === null ? '—' : v.odds.auc.toFixed(3), `${whole(v.odds.records)} records · ${v.odds.folds}-fold held out`, '#/model'],
-      ['Log loss / Brier', `${v.odds.final_logloss.toFixed(3)} / ${v.odds.brier.toFixed(3)}`, 'the same held-out odds scores', '#/model'],
-      ['Terms kept', `${v.accepted_value.length} value · ${v.odds.accepted.length} odds`, 'every kept term beat its held-out baseline', '#/model'],
+      ['Held-out miss', `×${v.miss_factor.toFixed(1)}`,
+        `2-fold ×${v.cross_validation.miss_factor.toFixed(1)} · WF ×${v.walk_forward.miss_factor.toFixed(1)}`, '#/model'],
+      ['Middle half', `${n(v.coverage)}%`, `stated 50% · 2F ${n(v.cross_validation.coverage)}% · WF ${n(v.walk_forward.coverage)}%`, '#/model'],
+      ['P10–P90', `${n(v.coverage_80)}%`, `stated 80% · 2F ${n(v.cross_validation.coverage_80)}% · WF ${n(v.walk_forward.coverage_80)}%`, '#/model'],
+      ['Odds AUC/Brier', `${v.odds.auc === null ? '—' : v.odds.auc.toFixed(3)} / ${v.odds.brier.toFixed(3)}`,
+        `${whole(v.odds.records)} rec · ${n(v.odds.token_share)}% token`, '#/model'],
+      ['Farm verdicts', `${counts['farm now']} · ${counts.marginal} · ${counts.skip}`, 'farm now · marginal · skip', '#/board/farm-now'],
     ];
     return h('div', { class: 'strip evidence-strip' }, ...cards.map(([k, val, sub, href]) =>
       h('a', { href }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, val), h('div', { class: 's' }, sub))));
@@ -337,23 +344,22 @@ if (!R) {
       line('TVL', `${usd(row.tvl_usd)} × ${m.peer_multiple.toFixed(4)}×`, usd(base),
         hasSize
           ? `log–log curve on ${whole(m.peer_count)} priced peers: cap = ` +
-            `e^${curve.intercept.toFixed(3)} × TVL^${curve.slope.toFixed(3)}; ` +
-            `at this TVL that is ${m.peer_multiple.toFixed(4)}×.`
-          : `The size curve was tested and rejected, so the flat market median ${mlt(m.peer_multiple)} is the multiple.`),
+            `e^${curve.intercept.toFixed(3)} × TVL^${curve.slope.toFixed(3)}; here ${m.peer_multiple.toFixed(4)}×.`
+          : `The curve was rejected, so the flat market median ${mlt(m.peer_multiple)} is the multiple.`),
       line('Category', hasCategory ? `× ${m.category_factor.toFixed(4)}` : 'tested, rejected × 1.0000', `× ${m.category_factor.toFixed(4)}`,
         hasCategory
           ? `${row.category ?? 'unfiled'} trades above or below the curve by this shrunk factor.`
-          : 'A category adjustment did not lower the held-out miss, so the row keeps the curve alone.'),
+          : 'Category did not lower the held-out miss, so the row keeps the curve alone.'),
       line('Growth', hasGrowth ? `${pct(row.change_7d)} against ${pct(m.market_change_7d)}` : 'tested, rejected', `× ${m.growth_multiplier.toFixed(4)}`,
         hasGrowth
           ? `${Math.abs(m.growth_pct).toFixed(1)} points ${side} the market this week, at a ${model.growth_weight} weight.`
-          : 'Adding the 7-day term did not lower the leave-one-out miss, so the row keeps its raw size reading.'),
+          : `Growth did not lower the leave-one-out miss, so the row keeps its raw size reading.`),
       line('Seasoning', hasSeasoning ? `${age(row.age_days)} listed` : 'tested, rejected', `× ${m.seasoning.toFixed(4)}`,
         hasSeasoning
           ? `A listing earns full weight at ${model.seasoning_days} days; ` +
             `this one holds ${Math.round(m.seasoning * 100)}%, never under ` +
             `${Math.round(model.seasoning_floor * 100)}%.`
-          : `A separate age multiplier did not lower the miss; age enters launch odds at ${(m.issuance_odds * 100).toFixed(1)}% for this row.`),
+          : `Age did not lower the miss; age enters launch odds at ${(m.issuance_odds * 100).toFixed(1)}% for this row.`),
       line('Launch odds', `${hasAgeOdds ? age(row.age_days) : 'age off'} · ${hasGrowthOdds ? pct(m.growth_pct) : 'growth off'}`,
         `× ${m.issuance_odds.toFixed(4)}`,
         `Held-out logistic prior over ${whole(cal.issuance.records)} records: ` +
@@ -364,9 +370,10 @@ if (!R) {
 
     const band = h('p', { class: 'note' },
       h('b', {}, 'Middle half: '),
-      `the model's own residuals put the middle half of peer readings between ` +
-      `${usd(row.value_low_usd)} and ${usd(row.value_high_usd)}; the band covers ` +
-      `${Math.round(R.validation.coverage * 100)}% of actual caps held out. ` +
+      `${usd(row.value_low_usd)}–${usd(row.value_high_usd)}; the wider P10–P90 band is ` +
+      `${usd(row.value_p10_usd)}–${usd(row.value_p90_usd)}. Held out, the middle half covers ` +
+      `${Math.round(R.validation.coverage * 100)}% (stated 50%), and P10–P90 covers ` +
+      `${Math.round(R.validation.coverage_80 * 100)}% (stated 80%). ` +
       `Rank range #${row.rank_low}–#${row.rank_high} comes from ` +
       `${R.rank_bootstrap.refits} fixed-seed bootstrap refits.`);
 
@@ -395,7 +402,7 @@ if (!R) {
     );
   }
 
-  /** Priced peers nearest in log TVL, their honest LOO predictions, and this row on the fitted size curve. */
+  /** Nearest priced peers and this row on the fitted size curve. */
   function peerPanel(row) {
     const peers = [...R.validation.peer_predictions].sort((a, b) =>
       Math.abs(Math.log(a.tvl_usd / row.tvl_usd)) - Math.abs(Math.log(b.tvl_usd / row.tvl_usd)) || a.slug.localeCompare(b.slug));
@@ -413,7 +420,7 @@ if (!R) {
       h('div', { class: 'peer-grid' }, table));
   }
 
-  /** Drop share × deposit, holding gas and carry aside, so the assumption can be read at a glance. */
+  /** Drop share × deposit, holding gas and carry aside. */
   function sensitivityPanel(row) {
     const f = row.farm;
     const grid = h('table', { class: 'sensitivity' },
@@ -427,7 +434,7 @@ if (!R) {
       h('h2', {}, 'Drop × deposit sensitivity ', h('b', {}, 'expected drop before gas and carry')), grid);
   }
 
-  /** The farm verdict for one row: the stated assumptions, their arithmetic, and the rate they yield. */
+  /** The farm verdict: assumptions, arithmetic and rate. */
   function farmPanel(row) {
     const f = row.farm;
     const cls = verdictClass(f.verdict);
@@ -437,29 +444,33 @@ if (!R) {
       h('h2', {}, 'Farm verdict ', h('b', {}, 'pro-rata EV · gas · risk-free carry · hands-on hurdle')),
       h('div', { class: 'verdict-head' },
         h('span', { class: `verdict ${cls}` }, f.verdict),
-        h('span', { class: 'verdict-rate' }, perHour(f.net_per_hour_usd), h('small', {}, 'net per hands-on hour')),
-        h('span', { class: 'verdict-net' }, money2(f.net_usd), h('small', {}, `over ${f.hold_days} days`))),
+        h('span', { class: 'verdict-rate' }, perHour(f.net_per_hour_usd), h('small', {}, 'net after carry per hands-on hour')),
+        h('span', { class: 'verdict-net' }, money2(f.net_after_carry_usd), h('small', {}, `${money2(f.net_fees_usd)} net of fees · ${f.hold_days} days`))),
       h('dl', { class: 'econ' },
         cell('Deposit / expected drop', `${usd(f.position_usd)} → ${money2(f.drop_usd)}`,
           `${usd(f.position_usd)} ÷ ${usd(row.tvl_usd)} TVL × ${usd(f.pool_usd)} pool`),
         cell('Gas', `−${money2(f.gas_usd)}`, `cheapest chain: ${f.chain}; four transactions + weekly activity`),
+        cell('Net of fees (cash)', money2(f.net_fees_usd), 'expected drop − gas: the cash the plan costs'),
         cell('Risk-free carry', `−${money2(f.capital_cost_usd)}`, `${(f.risk_free_apy * 100).toFixed(0)}% APY on the deposit, pro rata`),
-        cell('Hands-on hurdle', `${f.hours.toFixed(2)} h`, `$${f.min_hourly_usd}/h minimum; farm now needs $100/h`),
-        cell('Net', money2(f.net_usd), `$${f.net_per_hour_usd.toFixed(1)} per hour after gas and carry`)),
+        cell('Net after carry', money2(f.net_after_carry_usd), `net of fees − carry; ${money2(f.net_per_hour_usd)}/h`),
+        cell('Hands-on hurdle', `${f.hours.toFixed(2)} h`, `$${f.min_hourly_usd}/h minimum; farm now needs $100/h`)),
       h('div', { class: 'farm-thresholds' }, h('span', {}, 'Break-even drop ', h('b', {}, level(f.break_even_drop_share))), h('span', {},
         `$${f.min_hourly_usd}/h hurdle drop `, h('b', {}, level(f.hurdle_drop_share)))),
       h('p', { class: 'note farm-formula' },
         `Deposit = one plan ${money2(f.position_usd)} for every row. ` +
         `Expected drop = (deposit ÷ protocol TVL) × airdrop pool = ` +
-        `(${money2(f.position_usd)} ÷ ${usd(row.tvl_usd)}) × ${usd(f.pool_usd)} = ${money2(f.drop_usd)}. `,
+        `(${money2(f.position_usd)} ÷ ${usd(row.tvl_usd)}) × ${usd(f.pool_usd)} = ${money2(f.drop_usd)}. ` +
         `Pool = ${(f.drop_share * 100).toFixed(0)}% of implied value. One wallet receives its ` +
-        `deposit share (${(f.deposit_share * 100).toExponential(2)}%). Skip means net ≤ $0 or ` +
-        `under $${f.min_hourly_usd}/h; marginal reaches $${f.min_hourly_usd}/h; farm now reaches $100/h.`),
+        `deposit share (${(f.deposit_share * 100).toExponential(2)}%).`),
+      h('p', { class: 'note' },
+        `Verdict: skip if net of fees is $0 or less; farm now if net after carry reaches $100 a hands-on hour; ` +
+        `marginal otherwise. Carry is a hurdle beside cash, not a cost that decides alone: ` +
+        `a vault deposit keeps earning yield.`),
       h('p', { class: 'note exit-trigger' }, h('b', {}, 'Exit trigger: '), f.exit_trigger),
     );
   }
 
-  /** One line of the arithmetic: what the figures do, the amount they give, and why the multiplier is what it is. */
+  /** One ledger line: operation, amount and why. */
   const line = (op, figures, amount, why, total = false) =>
     h('li', { class: total ? 'total' : null },
       h('div', { class: 'op' }, op, ' ', h('b', {}, figures), h('small', {}, why)),
@@ -472,42 +483,53 @@ if (!R) {
     const keptOdds = v.odds.accepted.length === 0 ? 'none' : v.odds.accepted.join(', ');
     const kept = [keptValue === 'none' ? null : keptValue, keptOdds === 'none' ? null : `odds: ${keptOdds}`].filter(Boolean).join('; ') || 'none';
     const descriptions = {
-      size: 'fit log(cap) on log(TVL) instead of one flat multiple',
-      robust: 'Huber refit down-weights wild priced peers; compared with OLS',
+      size: 'fit log(cap) on log(TVL), not one flat multiple',
+      robust: 'Huber refit down-weights wild peers; compared with OLS',
       category: 'shift the curve by a shrunk category factor',
       growth: 'weigh this week\'s TVL change against the market',
-      seasoning: 'hold a young listing back until it is a year old',
+      seasoning: 'hold a young listing back to a year old',
       age: 'age as a prior that the record carries a token',
-      log_tvl: 'log TVL as an additional launch-odds input',
-      chains: 'number of chains as a launch-odds input',
-      parent: 'record whose name is a whole-word prefix of a child protocol\'s name',
-      watchlist: 'off the watchlist: the label\'s own rule, so a gain is leakage and is rejected, not fitted',
-      'growth placebo': 'substitute another protocol’s growth; this should be rejected',
-      'age + growth': 'growth added on top of age in that prior',
+      log_tvl: 'log TVL as a launch-odds input',
+      chains: 'chain count as a launch-odds input',
+      parent: 'a record whose name prefixes a child protocol',
+      watchlist: 'off the watchlist: the label\'s rule, so a gain is leakage',
+      'growth placebo': 'the opposite of another protocol’s growth; should be rejected',
+      'age + growth': 'growth on top of age in that prior',
     };
     const metrics = [
-      ['LOO miss', `×${v.miss_factor.toFixed(2)}`, `${v.peers} priced peers · median log error`],
-      ['LOO band coverage', `${(v.coverage * 100).toFixed(1)}%`, `stated ${(v.stated_coverage * 100).toFixed(0)}% middle half`],
-      ['2-fold miss', `×${v.cross_validation.miss_factor.toFixed(2)}`, `${v.cross_validation.folds} deterministic held-out folds`],
-      ['2-fold coverage', `${(v.cross_validation.coverage * 100).toFixed(1)}%`, `stated ${(v.cross_validation.stated_coverage * 100).toFixed(0)}% middle half`],
+      ['LOO miss', `×${v.miss_factor.toFixed(2)}`, `${v.peers} priced peers · leaves one out`],
+      ['2-fold miss', `×${v.cross_validation.miss_factor.toFixed(2)}`, `${v.cross_validation.folds} deterministic folds`],
+      ['Walk-forward miss', `×${v.walk_forward.miss_factor.toFixed(2)}`, `${v.walk_forward.records} peers · trained on earlier listings`],
+      ['LOO coverage', `${(v.coverage * 100).toFixed(1)}%`, `middle half states 50% · P10–P90 states 80%`],
     ];
+    const coverage = h('p', { class: 'note' },
+      h('b', {}, `Middle-half coverage, stated 50%: `),
+      `leave-one-out ${(v.coverage * 100).toFixed(1)}% · 2-fold ${(v.cross_validation.coverage * 100).toFixed(1)}% · ` +
+      `walk-forward ${(v.walk_forward.coverage * 100).toFixed(1)}%. `,
+      h('b', {}, `P10–P90, stated 80%: `),
+      `leave-one-out ${(v.coverage_80 * 100).toFixed(1)}% · 2-fold ${(v.cross_validation.coverage_80 * 100).toFixed(1)}% · ` +
+      `walk-forward ${(v.walk_forward.coverage_80 * 100).toFixed(1)}%.`);
     const valueRows = [...v.value_tests, v.placebo].map((t) => h('tr', {},
-      h('td', {}, h('b', {}, t.term), h('div', { class: 'proto-meta' }, descriptions[t.term] ?? '')),
+      h('td', {}, h('b', {}, t.term), h('div', { class: 'proto-meta' }, descriptions[t.term] ?? ''),
+        t.walk_forward_candidate === undefined ? '' : h('div', { class: 'proto-meta' },
+          `WF ×${t.walk_forward_candidate.toFixed(2)} with · ×${t.walk_forward_baseline.toFixed(2)} without`)),
       h('td', { class: 'num' }, `×${t.candidate.toFixed(2)}`),
       h('td', { class: 'num' }, `×${t.baseline.toFixed(2)}`),
       h('td', { class: t.status === 'kept' ? 'up' : 'down' }, t.status)));
     const oddsRows = v.odds.tests.map((t) => h('tr', {},
       h('td', {}, h('b', {}, t.term), h('div', { class: 'proto-meta' }, descriptions[t.term] ?? '')),
-      h('td', { class: 'num' }, t.candidate.toFixed(4)),
-      h('td', { class: 'num' }, t.baseline.toFixed(4)),
+      h('td', { class: 'num' }, `${t.brier_candidate.toFixed(4)} / ${t.brier_baseline.toFixed(4)}`),
+      h('td', { class: 'num' },
+        `${t.auc_candidate === null ? '—' : t.auc_candidate.toFixed(3)} / ${t.auc_baseline === null ? '—' : t.auc_baseline.toFixed(3)}`),
       h('td', { class: t.status === 'kept' ? 'up' : 'down' }, t.status)));
     const miss = h('div', { class: `miss-callout ${v.miss_factor >= 2 ? 'bad' : 'ok'}` },
       h('b', {}, `It misses by ×${v.miss_factor.toFixed(1)}. `),
       v.miss_factor >= 2
-        ? `That is worse than ×2: every figure is a rough prior, not a price. The ` +
-          `middle-half band states ${(v.stated_coverage * 100).toFixed(0)}% coverage; ` +
-          `LOO measured ${(v.coverage * 100).toFixed(1)}%, and the two-fold check measured ` +
-          `${(v.cross_validation.coverage * 100).toFixed(1)}%.`
+        ? `That is worse than ×2: every figure is a rough prior, not a price. The middle half states ` +
+          `50%, P10–P90 states 80%; held out they cover ${(v.coverage * 100).toFixed(0)}% and ` +
+          `${(v.coverage_80 * 100).toFixed(0)}% (LOO), ${(v.cross_validation.coverage * 100).toFixed(0)}% and ` +
+          `${(v.cross_validation.coverage_80 * 100).toFixed(0)}% (2-fold), ${(v.walk_forward.coverage * 100).toFixed(0)}% and ` +
+          `${(v.walk_forward.coverage_80 * 100).toFixed(0)}% (walk-forward).`
         : `That is within ×2 on held-out peers. The band states ` +
           `${(v.stated_coverage * 100).toFixed(0)}%; measured coverage is ` +
           `${(v.coverage * 100).toFixed(1)}%.`);
@@ -516,33 +538,40 @@ if (!R) {
       h('div', { class: 'vmetrics' }, ...metrics.map(([k, val, why]) => h('div', {},
         h('div', { class: 'k' }, k), h('div', { class: 'v' }, val), h('div', { class: 's' }, why)))),
       h('table', { class: 'terms' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Value term'), h('th', { class: 'num' }, 'With'), h('th', { class: 'num' }, 'Without'), h('th', {}, 'Verdict'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Value term'), h('th', { class: 'num' }, 'LOO w'),
+          h('th', { class: 'num' }, 'LOO w/o'), h('th', {}, 'Verdict'))),
         h('tbody', {}, ...valueRows)),
       h('p', { class: 'note' },
-        `Each priced peer is read with itself removed; a term stays only if its ` +
-        `median miss is strictly lower. The robust row compares Huber with OLS; ` +
-        `the placebo substitutes another peer’s growth. ` +
+        `Each peer is read with itself removed; a term stays only if its median miss falls leave-one-out. ` +
+        `Walk-forward is shown, not used to select: too few earlier peers for a stable curve; ` +
+        `the placebo substitutes the opposite of another peer’s growth. ` +
         `${v.accepted_value.includes('seasoning') ? 'Seasoning kept, so age moves both seasoning and launch odds.' :
           `Seasoning rejected; age still enters the launch odds at ` +
-          `${(board[0].model.issuance_odds * 100).toFixed(1)}% for this row (the top-ranked row).`}`));
+          `${(board[0].model.issuance_odds * 100).toFixed(1)}% for this row (the top-ranked row).`}`),
+      coverage);
     const oddsPanel = h('div', { class: 'panel', style: 'margin-top:14px' },
       h('h2', {}, 'The launch odds ', h('b', {}, `${whole(v.odds.records)} records, ${v.odds.folds}-fold held out`)),
-      h('div', { class: 'vmetrics' }, h('div', {}, h('div', { class: 'k' }, 'Log loss'), h('div', { class: 'v' }, v.odds.final_logloss.toFixed(3)), h('div',
-        { class: 's' }, `base rate ${v.odds.baseline_logloss.toFixed(3)}`)),
-        h('div', {}, h('div', { class: 'k' }, 'Brier'), h('div', { class: 'v' }, v.odds.brier.toFixed(3)), h('div', { class: 's' }, 'probability calibration')),
+      h('div', { class: 'vmetrics' }, h('div', {}, h('div', { class: 'k' }, 'Held-out Brier'), h('div', { class: 'v' }, v.odds.brier.toFixed(3)), h('div',
+        { class: 's' }, `log loss ${v.odds.final_logloss.toFixed(3)} · base ${v.odds.baseline_logloss.toFixed(3)}`)),
         h('div', {}, h('div', { class: 'k' }, 'Held-out AUC'), h('div', { class: 'v' }, v.odds.auc === null ? '—' : v.odds.auc.toFixed(3)), h('div',
-          { class: 's' }, 'five-fold ranking quality')),
+          { class: 's' }, `${v.odds.folds}-fold ranking quality`)),
+        h('div', {}, h('div', { class: 'k' }, 'Walk-forward'), h('div', { class: 'v' },
+          `${v.odds.walk_forward.brier.toFixed(3)} / ${v.odds.walk_forward.auc === null ? '—' : v.odds.walk_forward.auc.toFixed(3)}`), h('div',
+          { class: 's' }, `Brier / AUC · ${whole(v.odds.walk_forward.records)} later records`)),
         h('div', {}, h('div', { class: 'k' }, 'Records'), h('div', { class: 'v' }, whole(v.odds.records)), h('div', { class: 's' },
-          `${Math.round(v.odds.rate * 100)}% carry a token`))),
+          `${Math.round(v.odds.token_share * 100)}% carry a token · shrink ${v.odds.category_shrink}`))),
+      h('p', { class: 'note' },
+        `Trained only on the ${whole(v.odds.records)} comparable listed records the board ranks from ` +
+        `(no bridges, CEX, liquid staking, wrapped or versioned), ${Math.round(v.odds.token_share * 100)}% ` +
+        `with a token. The chance a protocol like this records one, given it has waited this long.`),
       h('table', { class: 'terms' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Odds term'), h('th', { class: 'num' }, 'With'), h('th', { class: 'num' }, 'Without'), h('th', {}, 'Verdict'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Odds term'), h('th', { class: 'num' }, 'Brier w / w/o'),
+          h('th', { class: 'num' }, 'AUC w / w/o'), h('th', {}, 'Verdict'))),
         h('tbody', {}, ...oddsRows)),
       h('p', { class: 'note' },
-        `A separate probability model, scored by held-out log loss, not dollar miss. ` +
+        `A separate probability model, scored by held-out Brier and AUC, not dollar miss. ` +
         `Kept: ${keptOdds}; rejected: ${v.odds.tests.filter((t) => t.status === 'rejected').map((t) => t.term).join(', ') || 'none'}. ` +
-        `The watchlist flag is measured and rejected: for records above the floor, ` +
-        `being off the list nearly means the record carries a token, so its drop to ` +
-        `${v.odds.tests.find((t) => t.term === 'watchlist').candidate.toFixed(3)} held-out log loss is leakage, not a protocol signal.`));
+        `The watchlist is the label's own rule, so its gain is leakage, not a protocol signal.`));
 
     const curve = cal.size_curve;
     const iss = cal.issuance;
@@ -564,9 +593,8 @@ if (!R) {
     return h('div', {},
       h('div', { class: 'view-head' }, h('h1', {}, 'The model'), h('span', { class: 'count' }, `${cal.model_version} · held out`)),
       h('p', { class: 'view-sub' },
-        'One snapshot, one formula, no protocol named by hand. A size curve had to beat ' +
-        'the flat multiple, each adjustment had to lower the held-out miss, and the launch ' +
-        'odds were scored on their own log loss. Rejected terms are printed beside the kept ones.'),
+        'One snapshot, one formula, no protocol named by hand. Each value term had to lower the held-out ' +
+        'miss and each odds term had to lift Brier and AUC. Rejected terms are printed beside the kept ones.'),
       h('div', { class: 'validation-grid' },
         heldout,
         h('div', {},

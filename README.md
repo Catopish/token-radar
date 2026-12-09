@@ -40,51 +40,60 @@ A protocol gets no price of its own. It gets the price the market already pays f
 the protocol's own record, then discounted by the probability that it launches a token at all:
 
 ```
-value_if_launched = e^9.113 × TVL^0.394 × growth × seasoning
+value_if_launched = e^9.113 × TVL^0.394 × growth
 implied           = value_if_launched × launch_odds(age, growth, log TVL, category, parent)
 ```
 
 Every value term was fitted on the snapshot's 92 priced peers and tested by leave-one-out: each peer is
 read with itself removed, and a term stays only if its median absolute log miss is strictly lower. The
-flat baseline is ×5.12; the fitted size curve is ×3.20; the final chain misses by **×3.10**.
+flat baseline is ×5.62; the fitted size curve is ×3.21; the final chain misses by **×3.21**.
 
 - **Size (kept).** A log–log line, `cap = e^9.113 × TVL^0.394`, instead of one constant. It reads 0.0173×
   at $2.75B TVL and 0.2983× at $25M, which is why it beats the flat multiple at both ends.
-- **Robust Huber fit (rejected).** Down-weighting wild priced peers raised the miss from ×3.13 to ×3.29,
+- **Robust Huber fit (rejected).** Down-weighting wild priced peers raised the miss from ×3.17 to ×3.25,
   so the ordinary least-squares curve is used.
-- **Category (rejected).** A shrunk category shift on top of the curve raised the miss from ×3.20 to
-  ×3.42, so no row gets a category adjustment. The page still prints each category's raw median and
+- **Category (rejected).** A shrunk category shift on top of the curve raised the miss from ×3.21 to
+  ×3.35, so no row gets a category adjustment. The page still prints each category's raw median and
   shrunk factor.
-- **Growth (kept).** The 7-day change minus the market median (−8.23% on this snapshot), at half weight,
-  clamped to −50%..+100%. It lowered the miss from ×3.20 to ×3.13.
-- **Seasoning (kept).** A listing-age multiplier lowered the miss from ×3.13 to ×3.10, so age moves both
-  seasoning and the launch odds.
-- **Growth placebo (rejected).** Substituting another peer's growth raised the miss from ×3.10 to ×3.28,
-  as it should if the growth signal is the protocol's own.
+- **Growth (kept).** The 7-day change minus the market median, at half weight, clamped to −50%..+100%.
+  It lowered the miss from ×3.2133 to ×3.2087.
+- **Seasoning (rejected).** A listing-age multiplier raised the miss from ×3.2087 to ×3.2095, so age no
+  longer moves value directly; it still enters through the launch odds.
+- **Growth placebo (rejected).** Substituting the opposite of another peer's growth raised the miss from
+  ×3.21 to ×3.60, as it should if the growth signal is the protocol's own.
 - **2-fold check.** The priced peers split deterministically by position, each half priced without it:
-  miss ×3.49, band coverage 51.1%. The leave-one-out band holds **51.1%** of actual caps against a
-  stated middle half of 50%.
+  miss ×3.57, middle-half coverage 50.0%, P10–P90 coverage 75.0%.
+- **Walk-forward check.** Priced peers sorted by `listed_at`; each quarter is priced by a fit that only
+  saw earlier listings. It misses by ×5.82 and covers 40.4% / 63.5%. That is a hard out-of-time test: it
+  is reported beside the other two, not used to select terms, because the earliest block has too few
+  priced peers for a stable curve. The honest read is that the value relationship is weaker ahead of
+  the data than within it.
 
-**Launch odds** are a separate five-fold held-out logistic fit on 442 records, 55.2% of which carry a
-token:
+**Launch odds** are a separate five-fold held-out logistic fit on 383 comparable listed records (the
+same universe the board ranks from: no bridges, CEX, liquid staking, wrapped or versioned products),
+50.1% of which carry a token:
 
 ```
-logit(p) = 0.4327
-         + 0.4583 z(log age)
-         − 0.5365 z(growth)
-         + 0.3876 z(log TVL)
-         + 0.9380 z(category offset)
-         + 2.4120 z(parent record)
+logit(p) = 0.0181
+         + 0.5336 z(log age)
+         − 0.5302 z(growth)
+         + 0.3806 z(log TVL)
+         + 0.8251 z(category offset)
+         + 1.4660 z(parent record)
 ```
 
-Held-out log loss is **0.6213** against the 0.6877 base rate; Brier **0.2135**; AUC **0.7096**. Age,
-growth, log TVL, category and the parent-record flag were each kept because each lowered held-out log
-loss. Chain count was tested and rejected (0.6270 vs 0.6261). The **off-watchlist flag was tested and
-rejected as leakage**: the watchlist rule removes every protocol that records a token, so above the
-floor, being off the list nearly means carrying one. Its held-out log loss falls to 0.5292 for that
-reason, not because it is a protocol signal; it is not an input to any row.
+Held-out log loss is **0.5997** against the 0.6931 base rate; Brier **0.2053**; AUC **0.7435**. Age,
+growth, log TVL, category and the parent-record flag were each kept because each lowered held-out Brier
+**and** raised held-out AUC. Chain count was tested and rejected (Brier 0.2070 vs 0.2055, AUC 0.739 vs
+0.743). The **off-watchlist flag was tested and rejected as leakage**: the watchlist rule removes every
+protocol that records a token, so above the floor, being off the list nearly means carrying one. Its
+held-out Brier falls for that reason, not because it is a protocol signal; it is not an input to any row.
+Read the odds as the chance a protocol like this records a token, given it has gone this long without one.
 
-Two further checks the model makes explicit rather than hiding:
+Walk-forward on the odds (earlier listings train, later listings score) is Brier 0.2842 and AUC 0.6354 on
+287 later records: weaker than the in-sample-held-out folds, and printed rather than hidden.
+
+Three further checks the model makes explicit rather than hiding:
 
 - **Rank ranges.** Each row prints the 5th–95th percentile rank over 200 fixed-seed bootstrap refits of
   the size curve. It describes peer-sampling uncertainty, not a confidence interval for a token price.
@@ -94,7 +103,11 @@ Two further checks the model makes explicit rather than hiding:
   protocols: the 40 watchlist slugs, 138 more under the floor, and 20 above it that the list does not
   name.
 
-`model_version` is `peer-radar-3`. Every intermediate figure — the size-curve multiple, category factor,
+The leave-one-out band holds **50.0%** of actual caps against a stated middle half of 50%, and
+**77.2%** inside P10–P90 against a stated 80%. The two-fold check holds 50.0% and 75.0%; walk-forward
+holds 40.4% and 63.5%. Every band is stated and measured, side by side.
+
+`model_version` is `peer-radar-5`. Every intermediate figure — the size-curve multiple, category factor,
 growth multiplier, seasoning, launch odds, value-if-launched and the held-out residual band — is written
 into each row's `model` object and shown on the row's page, so the board can be reproduced from the model
 and the snapshot alone.
@@ -104,8 +117,8 @@ and the snapshot alone.
 The score has no outcome variable. The snapshot never shows a pre-token protocol after it launches, so
 "what a token would be worth" is a hypothesis tested only against peers that already trade — not a
 measurement, and the page says so on every row. Two limits follow and are worth stating plainly: the
-chain misses by ×3.10, so the numbers are priors rather than prices; and size still leads the ranking,
-with growth, seasoning and launch odds reordering the edges rather than overturning the top. The board is a triage: it says which records are large, moving and old enough to
+chain misses by ×3.21, so the numbers are priors rather than prices; and size still leads the ranking,
+with growth and launch odds reordering the edges rather than overturning the top. The board is a triage: it says which records are large, moving and old enough to
 look at, and what the market pays for that kind of record. It does not say which one launches, or at
 what price.
 
@@ -124,11 +137,15 @@ because the snapshot carries none.
 
 The expected drop is pro rata: `(deposit / protocol TVL) × airdrop pool`, where the pool is assumed to be
 5% of implied value. One plan deposit is used for every row — **$10,000**, the reader's budget, not a
-percentage of TVL. Gas is charged on the protocol's cheapest chain and capital costs 5% a year over the
-hold; the net is judged against a 5% risk-free carry and a **$25/hour** floor for hands-on time. Verdicts
-fall where they fall on this snapshot: **0 farm now, 3 marginal, 195 skip**. A skip still prints its
-break-even drop share and deposit, so the row says how far the assumptions would have to move to pay.
-The detail page prints the formula, inputs and assumptions beside the verdict.
+percentage of TVL. Gas is charged on the protocol's cheapest chain. The page carries two nets for every
+row: **net of fees** (expected drop minus gas, the cash the plan costs) and **net after carry** (also
+minus 5% a year on the deposit). The verdict rule is stated on the page: skip if net of fees is zero or
+less; farm now if net after carry reaches **$100** a hands-on hour; marginal otherwise. Carry is a
+hurdle beside the cash verdict, not a cash cost that decides alone, because a deposit in a yield vault
+keeps earning yield. Verdicts fall where they fall on this snapshot: **0 farm now, 157 marginal, 41
+skip**. A skip still prints its break-even drop share and deposit, so the row says how far the
+assumptions would have to move to pay. The detail page prints both nets, the formula, inputs and
+assumptions beside the verdict.
 
 ## The page
 

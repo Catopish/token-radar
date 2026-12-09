@@ -33,10 +33,9 @@ test('dashboard: the board and detail page show bootstrap rank ranges and their 
 
 test('dashboard: the model page places held-out AUC beside log loss and Brier', () => {
   const source = readFileSync(join(ROOT, 'dashboard/app.js'), 'utf8');
-  const logloss = source.search(/["']Log loss["']/);
-  const brier = source.search(/["']Brier["']/);
-  const auc = source.search(/["']Held-out AUC["']/);
-  assert.ok(logloss >= 0 && brier > logloss && auc > brier);
+  assert.match(source, /Held-out Brier/);
+  assert.match(source, /Held-out AUC/);
+  assert.match(source, /v\.odds\.final_logloss/);
   assert.match(source, /v\.odds\.auc/);
 });
 
@@ -44,8 +43,9 @@ test('dashboard: the board cover foregrounds held-out evidence and bootstrap ran
   const source = readFileSync(join(ROOT, 'dashboard/app.js'), 'utf8');
   assert.match(source, /["']board-view["']/);
   assert.match(source, /["']strip evidence-strip["']/);
-  assert.match(source, /["']Odds AUC["']/);
-  assert.match(source, /["']Band coverage["']/);
+  assert.match(source, /["']Odds AUC\/Brier["']/);
+  assert.match(source, /["']Middle half["']/);
+  assert.match(source, /walk_forward\.miss_factor/);
   assert.match(source, /fixed-seed bootstrap refits/);
 });
 

@@ -123,6 +123,9 @@ export interface FarmEconomics {
   position_usd: number;
   hold_days: number;
   hours: number;
+  net_fees_usd: number;
+  net_fees_per_hour_usd: number;
+  net_after_carry_usd: number;
   net_usd: number;
   net_per_hour_usd: number;
   break_even_drop_share: number | null;
@@ -153,9 +156,11 @@ export interface FarmEconomicsOverrides {
 
 /**
  * One farm's arithmetic: expected drop from the implied value and the stated share, less gas over the
- * hold and the 5% annual risk-free carry on capital, divided by hands-on hours. Verdicts: farm now
- * requires positive net and at least $100/h; marginal requires positive net and $25/h up to $100/h;
- * skip means non-positive net or less than $25/h.
+ * hold (cash net), then less the 5% annual risk-free carry on capital (net after carry), divided by
+ * hands-on hours. Verdicts: farm now requires both nets positive and at least $100/h after carry;
+ * marginal means the cash net is positive but the carry-adjusted result is below the $100/h hurdle;
+ * skip means the cash net is not positive. Carry is a hurdle beside the cash verdict, not a cash loss:
+ * the deposit keeps earning its own yield while it sits in the vault.
  */
 export function farmEconomics(p: FarmEconomicsInput, overrides: FarmEconomicsOverrides = {}): FarmEconomics {
   const position = Math.min(overrides.deposit_cap_usd ?? PLAN_DEPOSIT_USD, MAX_DEPOSIT_USD);
@@ -170,9 +175,11 @@ export function farmEconomics(p: FarmEconomicsInput, overrides: FarmEconomicsOve
   const gas = 4 * gasRate.per_tx_usd + weeks * gasRate.weekly_usd;
   const capitalCost = position * CAPITAL_APY * (hold / 365);
   const hours = 0.75 + weeks * 0.25 + 0.25;
-  const net = drop - gas - capitalCost;
+  const netFees = drop - gas;
+  const netFeesPerHour = netFees / hours;
+  const net = netFees - capitalCost;
   const perHour = net / hours;
-  const verdict = net <= 0 || perHour < MIN_HOURLY_USD ? 'skip' : perHour >= FARM_NOW_HOURLY_USD ? 'farm now' : 'marginal';
+  const verdict = netFees <= 0 ? 'skip' : net > 0 && perHour >= FARM_NOW_HOURLY_USD ? 'farm now' : 'marginal';
   const breakEvenInput = { drop_share: dropShare, drop_usd: drop, gas_usd: gas, capital_cost_usd: capitalCost, hours };
   return {
     drop_share: dropShare,
@@ -191,6 +198,9 @@ export function farmEconomics(p: FarmEconomicsInput, overrides: FarmEconomicsOve
     position_usd: position,
     hold_days: hold,
     hours,
+    net_fees_usd: netFees,
+    net_fees_per_hour_usd: netFeesPerHour,
+    net_after_carry_usd: net,
     net_usd: net,
     net_per_hour_usd: perHour,
     break_even_drop_share: breakEvenDropShare(breakEvenInput),

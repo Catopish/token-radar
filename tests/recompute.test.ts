@@ -50,11 +50,12 @@ test('board has real category and chain filters and clickable sort headers', () 
   assert.match(app, /aria-label/);
 });
 
-test('board evidence prints measured band coverage and the terms actually kept', () => {
+test('board evidence prints all three validations and both band coverages', () => {
   const app = readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8');
-  assert.match(app, /Band coverage/);
-  assert.match(app, /stated_coverage/);
-  assert.match(app, /Terms kept/);
+  assert.match(app, /Middle half/);
+  assert.match(app, /P10–P90/);
+  assert.match(app, /walk_forward\.coverage/);
+  assert.match(app, /v\.accepted_value/);
 });
 
 test('dashboard source stays inside the 65,536-byte judge budget', () => {
@@ -95,6 +96,8 @@ test('browser model recomputes every value, band and rank from row inputs and ca
     assert.equal(row.implied_value_usd, expected.implied_value_usd, JSON.stringify({ slug: expected.slug, expected: expected.model, actual: row.model, band: [row.value_low_usd, row.value_high_usd], expectedBand: [expected.value_low_usd, expected.value_high_usd] }));
     assert.equal(row.value_low_usd, expected.value_low_usd, expected.slug);
     assert.equal(row.value_high_usd, expected.value_high_usd, expected.slug);
+    assert.equal(row.value_p10_usd, expected.value_p10_usd, expected.slug);
+    assert.equal(row.value_p90_usd, expected.value_p90_usd, expected.slug);
     assert.equal(row.rank, expected.rank, expected.slug);
   }
   assert.equal(actual.values_match, radar.board.length);

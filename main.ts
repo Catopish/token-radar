@@ -155,8 +155,8 @@ for (const name of shots) {
 }
 
 // Every input has now passed its checks: the first byte reaches the output directory here.
-writeAt(join(out, 'board.json'), `${JSON.stringify(boardFile(radar.board, snapshot), null, 1)}\n`);
-writeAt(join(out, 'data.js'), dataScript(radar, snapshot));
+writeAt(join(out, 'board.json'), `${JSON.stringify(boardFile(radar.board, snapshot, radar.model), null, 1)}\n`);
+writeAt(join(out, 'data.js'), dataScript(radar, snapshot, radar.model));
 copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 
