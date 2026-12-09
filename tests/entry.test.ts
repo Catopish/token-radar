@@ -46,7 +46,17 @@ test('dashboard: the board cover foregrounds held-out evidence and bootstrap ran
   assert.match(source, /["']Odds AUC\/Brier["']/);
   assert.match(source, /["']Middle half["']/);
   assert.match(source, /walk_forward\.miss_factor/);
+  assert.match(source, /walk_forward\.baseline_miss_factor/);
+  assert.match(source, /walk_forward\.baseline_brier/);
   assert.match(source, /fixed-seed bootstrap refits/);
+});
+
+test('dashboard: the already-trading view is linked from the accounting strip', () => {
+  const source = readFileSync(join(ROOT, 'dashboard/app.js'), 'utf8');
+  assert.match(source, /function liveView\(\)/);
+  assert.match(source, /href: '#\/live'/);
+  assert.match(source, /R\.live\.map/);
+  assert.match(source, /mcap_to_tvl/);
 });
 
 /** A snapshot the gate accepts: peers that already trade, 40 protocols on the watchlist and 80 below its floor. */
@@ -122,6 +132,10 @@ test('the entry writes the same bytes twice, into a tree anyone can read whateve
     assert.equal(left.files.has(path), true, `no ${path} in the output`);
     assert.equal(left.files.get(path)!.mode, 0o644, `${path} is ${left.files.get(path)!.mode.toString(8)}`);
   }
+  const dossier = JSON.parse(left.files.get('dossier.json')!.bytes.toString('utf8'));
+  assert.ok(Buffer.byteLength(dossier.text, 'utf8') < 65_536, 'dossier text must leave room below its cap');
+  assert.doesNotMatch(dossier.text, /Cut at/, 'the judge must receive every dashboard source file whole');
+  assert.ok(dossier.text.includes(readFileSync(join(ROOT, 'dashboard/model.js'), 'utf8')), 'model.js is cut off');
   assert.equal(left.dirs.get('dashboard'), 0o755);
   assert.equal(left.dirs.get('screenshots'), 0o755);
   assert.equal(statSync(first).mode & 0o777, 0o755, 'the output directory itself');

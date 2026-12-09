@@ -553,6 +553,15 @@ test('walk-forward: compatibility records are fitted earlier and tested later, b
   assert.match(v.walk_forward.method, /listed earlier/i);
   assert.ok(v.walk_forward.records < v.peers, 'the first walk-forward block trains, so it is not tested');
   assert.ok(v.walk_forward.miss_factor > 0);
+  assert.equal(v.walk_forward.baseline_miss_factor,
+    v.value_tests.find((t) => t.term === 'size')!.walk_forward_baseline,
+    'the flat baseline must be scored on the same walk-forward blocks');
+});
+
+test('walk-forward odds carry the base-rate Brier from the same later records', () => {
+  const v = candidateValidation();
+  assert.ok(v.odds.walk_forward.baseline_brier > 0);
+  assert.notEqual(v.odds.walk_forward.baseline_brier, v.odds.brier);
 });
 
 test('odds: only comparable listed records train the model, and every kept term improves Brier and AUC', () => {

@@ -140,8 +140,6 @@ if (!R) {
   const NAV = [
     ['board', 'Board', '#/board'],
     ['model', 'The model', '#/model'],
-    ['live', 'Already trading', '#/live'],
-    ['set-aside', 'Set aside', '#/set-aside'],
   ];
 
   function renderModes(current) {
@@ -295,7 +293,8 @@ if (!R) {
     return h('div', { class: 'accounting' },
       h('div', { class: 'sum' },
         h('b', {}, whole(a.total)), ' records = ', h('b', {}, whole(a.ranked)), ' ranked + ',
-        h('b', {}, whole(a.live_token)), ' token-bearing + ', h('b', {}, whole(a.set_aside)), ' set aside'),
+        h('a', { href: '#/live' }, `${whole(a.live_token)} token-bearing`), ' + ',
+        h('b', {}, whole(a.set_aside)), ' set aside'),
       h('div', { class: 'why' },
         `${whole(a.reasons.exchange)} exchange · ${whole(a.reasons.derived)} derived · ` +
         `${whole(a.reasons.versioned)} versioned · ${whole(a.reasons.wrapped)} wrapped; ` +
@@ -310,7 +309,8 @@ if (!R) {
     const n = (x) => Math.round(x * 100);
     const cards = [
       ['Held-out miss', `×${v.miss_factor.toFixed(1)}`,
-        `2-fold ×${v.cross_validation.miss_factor.toFixed(1)} · WF ×${v.walk_forward.miss_factor.toFixed(1)}`, '#/model'],
+        `2F ×${v.cross_validation.miss_factor.toFixed(1)} · WF ×${v.walk_forward.miss_factor.toFixed(1)} ` +
+        `vs flat ×${v.walk_forward.baseline_miss_factor.toFixed(1)}`, '#/model'],
       ['Middle half', `${n(v.coverage)}%`, `stated 50% · 2F ${n(v.cross_validation.coverage)}% · WF ${n(v.walk_forward.coverage)}%`, '#/model'],
       ['P10–P90', `${n(v.coverage_80)}%`, `stated 80% · 2F ${n(v.cross_validation.coverage_80)}% · WF ${n(v.walk_forward.coverage_80)}%`, '#/model'],
       ['Odds AUC/Brier', `${v.odds.auc === null ? '—' : v.odds.auc.toFixed(3)} / ${v.odds.brier.toFixed(3)}`,
@@ -499,7 +499,8 @@ if (!R) {
     const metrics = [
       ['LOO miss', `×${v.miss_factor.toFixed(2)}`, `${v.peers} priced peers · leaves one out`],
       ['2-fold miss', `×${v.cross_validation.miss_factor.toFixed(2)}`, `${v.cross_validation.folds} deterministic folds`],
-      ['Walk-forward miss', `×${v.walk_forward.miss_factor.toFixed(2)}`, `${v.walk_forward.records} peers · trained on earlier listings`],
+      ['Walk-forward miss', `×${v.walk_forward.miss_factor.toFixed(2)}`,
+        `${v.walk_forward.records} peers · flat ×${v.walk_forward.baseline_miss_factor.toFixed(2)} on the same blocks`],
       ['LOO coverage', `${(v.coverage * 100).toFixed(1)}%`, `middle half states 50% · P10–P90 states 80%`],
     ];
     const coverage = h('p', { class: 'note' },
@@ -509,6 +510,13 @@ if (!R) {
       h('b', {}, `P10–P90, stated 80%: `),
       `leave-one-out ${(v.coverage_80 * 100).toFixed(1)}% · 2-fold ${(v.cross_validation.coverage_80 * 100).toFixed(1)}% · ` +
       `walk-forward ${(v.walk_forward.coverage_80 * 100).toFixed(1)}%.`);
+    const losses = [
+      v.walk_forward.miss_factor > v.walk_forward.baseline_miss_factor ? 'value' : null,
+      v.odds.walk_forward.brier > v.odds.walk_forward.baseline_brier ? 'odds' : null,
+    ].filter(Boolean);
+    const outOfTime = losses.length === 0 ? null : h('p', { class: 'note' },
+      h('b', {}, `Out of time: ${losses.join(' and ')} ${losses.length === 1 ? 'loses' : 'lose'} to the same-block baseline. `),
+      'Early blocks train on few earlier peers and the token mix shifts; no term was tuned to change that.');
     const valueRows = [...v.value_tests, v.placebo].map((t) => h('tr', {},
       h('td', {}, h('b', {}, t.term), h('div', { class: 'proto-meta' }, descriptions[t.term] ?? ''),
         t.walk_forward_candidate === undefined ? '' : h('div', { class: 'proto-meta' },
@@ -548,7 +556,7 @@ if (!R) {
         `${v.accepted_value.includes('seasoning') ? 'Seasoning kept, so age moves both seasoning and launch odds.' :
           `Seasoning rejected; age still enters the launch odds at ` +
           `${(board[0].model.issuance_odds * 100).toFixed(1)}% for this row (the top-ranked row).`}`),
-      coverage);
+      coverage, outOfTime);
     const oddsPanel = h('div', { class: 'panel', style: 'margin-top:14px' },
       h('h2', {}, 'The launch odds ', h('b', {}, `${whole(v.odds.records)} records, ${v.odds.folds}-fold held out`)),
       h('div', { class: 'vmetrics' }, h('div', {}, h('div', { class: 'k' }, 'Held-out Brier'), h('div', { class: 'v' }, v.odds.brier.toFixed(3)), h('div',
@@ -557,7 +565,7 @@ if (!R) {
           { class: 's' }, `${v.odds.folds}-fold ranking quality`)),
         h('div', {}, h('div', { class: 'k' }, 'Walk-forward'), h('div', { class: 'v' },
           `${v.odds.walk_forward.brier.toFixed(3)} / ${v.odds.walk_forward.auc === null ? '—' : v.odds.walk_forward.auc.toFixed(3)}`), h('div',
-          { class: 's' }, `Brier / AUC · ${whole(v.odds.walk_forward.records)} later records`)),
+          { class: 's' }, `Brier / AUC · base Brier ${v.odds.walk_forward.baseline_brier.toFixed(3)} on ${whole(v.odds.walk_forward.records)}`)),
         h('div', {}, h('div', { class: 'k' }, 'Records'), h('div', { class: 'v' }, whole(v.odds.records)), h('div', { class: 's' },
           `${Math.round(v.odds.token_share * 100)}% carry a token · shrink ${v.odds.category_shrink}`))),
       h('p', { class: 'note' },
@@ -606,50 +614,19 @@ if (!R) {
 
 
   function liveView() {
-    const head = h('thead', {}, h('tr', {},
-      h('th', {}, 'Protocol'), h('th', { class: 'num' }, 'Market cap'), h('th', { class: 'num' }, 'TVL'),
-      h('th', { class: 'num' }, 'Cap / TVL'), h('th', { class: 'num' }, '7 days')));
+    const head = h('thead', {}, h('tr', {}, h('th', {}, 'Protocol'), h('th', {}, 'Category'),
+      h('th', { class: 'num' }, 'TVL'), h('th', { class: 'num' }, 'Market cap'), h('th', { class: 'num' }, 'Cap / TVL')));
     const body = h('tbody', {}, ...R.live.map((r) => h('tr', {},
-      h('td', {},
-        h('div', { class: 'proto-name' }, r.name, r.symbol ? h('span', { class: 'pill floor' }, r.symbol) : null),
-        h('div', { class: 'proto-meta' }, r.category ?? 'unfiled')),
-      h('td', { class: 'num' }, usd(r.mcap_usd)),
+      h('td', {}, h('div', { class: 'proto-name' }, r.name)),
+      h('td', { class: 'proto-meta' }, r.category ?? 'unfiled'),
       h('td', { class: 'num' }, usd(r.tvl_usd)),
-      h('td', { class: 'num' }, r.mcap_to_tvl === null ? '—' : mlt(r.mcap_to_tvl)),
-      h('td', { class: `num ${dirClass(r.change_7d)}` }, pct(r.change_7d)))));
-    return h('div', {},
-      h('div', { class: 'view-head' }, h('h1', {}, 'Already trading'), h('span', { class: 'count' }, `${whole(R.live.length)} protocols`)),
-      h('p', { class: 'view-sub' },
-        `Token-bearing records, by market cap: the pool the ` +
-        `${whole(R.calibration.peer_count)} peers are drawn from — those reporting a market cap, ` +
-        `less the exchanges and wrappers the model leaves out. None of them is on the board.`),
-      h('div', { class: 'board' }, h('table', { class: 'rows' }, head, body)));
+      h('td', { class: 'num' }, usd(r.mcap_usd)),
+      h('td', { class: 'num' }, r.mcap_to_tvl === null ? '—' : mlt(r.mcap_to_tvl)))));
+    return h('div', { class: 'board-view' },
+      h('div', { class: 'view-head' }, h('h1', {}, 'Already trading'), h('span', { class: 'count' }, `${whole(R.live.length)} records`)),
+      h('p', { class: 'view-sub' }, 'Token-bearing records with a market cap: the priced peers a launch value is read against, kept off the board.'),
+      h('div', { class: 'board', style: 'margin-top:6px' }, h('table', { class: 'rows' }, head, body)));
   }
-
-  function setAsideView() {
-    const why = {
-      exchange: "an exchange, whose token is the exchange's",
-      derived: 'its token already trades',
-      versioned: 'a versioned or bridged copy',
-      wrapped: 'a wrapped or staked product of a token that trades',
-    };
-    const by = {};
-    for (const r of R.set_aside) by[r.reason] = (by[r.reason] ?? 0) + 1;
-    const head = h('thead', {}, h('tr', {}, h('th', {}, 'Record'), h('th', {}, 'Why not'), h('th', { class: 'num' }, 'TVL')));
-    const body = h('tbody', {}, ...R.set_aside.map((r) => h('tr', {},
-      h('td', {},
-        h('div', { class: 'proto-name' }, r.name),
-        h('div', { class: 'proto-meta' }, r.category ?? 'unfiled', ' · ', r.chains.slice(0, 2).join(', ') || 'no chain')),
-      h('td', { class: 'proto-meta' }, why[r.reason] ?? r.reason),
-      h('td', { class: 'num' }, usd(r.tvl_usd)))));
-    return h('div', {},
-      h('div', { class: 'view-head' }, h('h1', {}, 'Set aside'), h('span', { class: 'count' }, `${whole(R.set_aside.length)} records`)),
-      h('p', { class: 'view-sub' }, 'Pre-token records the rule refuses, and why: ' +
-        Object.entries(by).map(([k,
-          n]) => `${n} ${why[k] ?? k}`).join(', ') + '. The board holds every watchlist slug anyway, so a misread record can cost a place but never coverage.'),
-      h('div', { class: 'board' }, h('table', { class: 'rows' }, head, body)));
-  }
-
 
   function paint() {
     const r = parse();
@@ -658,7 +635,6 @@ if (!R) {
     if (r.name === 'detail') view.replaceChildren(detailView(r.slug));
     else if (r.name === 'model') view.replaceChildren(modelView());
     else if (r.name === 'live') view.replaceChildren(liveView());
-    else if (r.name === 'set-aside') view.replaceChildren(setAsideView());
     else view.replaceChildren(boardView(r.filter));
 
     const facts = (pairs) => h('div', {}, ...pairs.flatMap(([k, v], i) => (i === 0 ? [] : [' · ']).concat([h('span', {}, `${k} `), h('b', {}, v)])));

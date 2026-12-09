@@ -170,6 +170,10 @@ try {
   throw err;
 }
 if (dossier.length > DOSSIER_CAP) fail(`the dossier is ${dossier.length} bytes, over the ${DOSSIER_CAP} a dossier may be`);
+const dossierText = JSON.parse(Buffer.from(dossier).toString('utf8')).text as string;
+if (Buffer.byteLength(dossierText, 'utf8') >= TEXT_MAX_BYTES || dossierText.includes('Cut at')) {
+  fail('the dossier text is capped or cut; shorten dashboard/ so every source file reaches the judge whole');
+}
 writeAt(join(out, 'dossier.json'), dossier);
 
 const onList = radar.board.filter((r) => r.on_watchlist).length;

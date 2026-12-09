@@ -118,6 +118,7 @@ export interface OddsWalkForward {
   method: string;
   records: number;
   brier: number;
+  baseline_brier: number;
   logloss: number;
   auc: number | null;
 }
@@ -147,6 +148,8 @@ export interface CrossValidation {
   folds: number;
   records: number;
   miss_factor: number;
+  /** The flat curve on these same held-out blocks, when this is walk-forward. */
+  baseline_miss_factor?: number;
   coverage: number;
   coverage_80: number;
   /** The coverage a middle-half band claims (0.5), beside the measured coverage. */
@@ -1224,6 +1227,7 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
   const block = Math.max(1, Math.ceil(ordered.length / 4));
   let wfLogloss = 0;
   let wfBrier = 0;
+  let wfBaseBrier = 0;
   let wfCount = 0;
   const wfScores: Array<{ score: number; label: number }> = [];
   const wfModel = { ...model, category_shrink: shrinkNow };
@@ -1232,6 +1236,7 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
     const held = ordered.slice(k * block, (k + 1) * block);
     if (train.length === 0 || held.length === 0) continue;
     const fitted = fitIssuance(train, currentTerms, wfModel);
+    const baseRate = train.filter((r) => r.live === 1).length / train.length;
     for (const record of held) {
       const p = Math.min(model.odds_cap, Math.max(model.odds_floor, oddsProbability(fitted, {
         age: record.age,
@@ -1244,6 +1249,7 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
       }, currentTerms)));
       wfLogloss -= record.live === 1 ? Math.log(p) : Math.log(1 - p);
       wfBrier += (p - record.live) ** 2;
+      wfBaseBrier += (baseRate - record.live) ** 2;
       wfCount += 1;
       wfScores.push({ score: p, label: record.live });
     }
@@ -1266,6 +1272,7 @@ function validateOdds(snapshot: Snapshot, cal: Calibration, model: ModelConstant
       method: 'walk-forward: comparable records sorted by listed_at, the first three quarters train earlier blocks and each next quarter is scored by a fit that only saw listings before it',
       records: wfCount,
       brier: round4(wfCount > 0 ? wfBrier / wfCount : 0),
+      baseline_brier: round4(wfCount > 0 ? wfBaseBrier / wfCount : 0),
       logloss: round4(wfCount > 0 ? wfLogloss / wfCount : 0),
       auc: rocAuc(wfScores),
     },
@@ -1479,6 +1486,7 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
   const final = heldOutScore(peers, finalReadings);
   const wfFinal = walkFor(finalTerms);
   const walkForward = walkForwardScore(peers, wfFinal.readings);
+  const walkForwardFlat = walkForwardScore(peers, walkFor(NO_TERMS).readings);
   const peer_predictions: PeerPrediction[] = peers.map((target) => {
     const reading = finalReadings.get(target.slug)!;
     const actual = reportedMcap(target)!;
@@ -1552,6 +1560,7 @@ export function validateModel(snapshot: Snapshot, model: ModelConstants = MODEL)
       folds: 3,
       records: wfFinal.records,
       miss_factor: walkForward.miss,
+      baseline_miss_factor: walkForwardFlat.miss,
       coverage: walkForward.coverage,
       coverage_80: walkForward.coverage_80,
       stated_coverage: STATED_COVERAGE,

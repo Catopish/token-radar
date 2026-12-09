@@ -64,8 +64,10 @@ flat baseline is ×5.62; the fitted size curve is ×3.21; the final chain misses
 - **2-fold check.** The priced peers split deterministically by position, each half priced without it:
   miss ×3.57, middle-half coverage 50.0%, P10–P90 coverage 75.0%.
 - **Walk-forward check.** Priced peers sorted by `listed_at`; each quarter is priced by a fit that only
-  saw earlier listings. It misses by ×5.82 and covers 40.4% / 63.5%. That is a hard out-of-time test: it
-  is reported beside the other two, not used to select terms, because the earliest block has too few
+  saw earlier listings. The curve misses by ×5.82; the flat curve misses ×5.05 on those same blocks, so
+  the curve **loses to its own baseline out of time** and covers 40.4% / 63.5%. Likely reason: early
+  blocks train on few earlier peers and the token mix shifts. No term was tuned to change that. It is
+  reported beside the other two, not used to select terms, because the earliest block has too few
   priced peers for a stable curve. The honest read is that the value relationship is weaker ahead of
   the data than within it.
 
@@ -91,7 +93,8 @@ held-out Brier falls for that reason, not because it is a protocol signal; it is
 Read the odds as the chance a protocol like this records a token, given it has gone this long without one.
 
 Walk-forward on the odds (earlier listings train, later listings score) is Brier 0.2842 and AUC 0.6354 on
-287 later records: weaker than the in-sample-held-out folds, and printed rather than hidden.
+287 later records; the base rate on those same records scores Brier 0.3306, so the odds model beats its
+baseline out of time too, though by less than the in-sample-held-out folds. Both are printed rather than hidden.
 
 Three further checks the model makes explicit rather than hiding:
 
@@ -154,8 +157,7 @@ Four views over one board, each a hash route so a screenshot names the state it 
 - `#/board` — the ranked rows, filterable by watchlist, floor, age and twins, searchable, sortable
 - `#/detail/<slug>` — one protocol: the arithmetic line by line, the record itself, and the farm plan
 - `#/model` — the held-out tests: the size curve versus a flat multiple, kept and rejected terms, the launch odds, and who has no token by age
-- `#/live`, `#/set-aside` — the two sets the board keeps apart: tokens that already trade, and records
-  the rule refuses, with the reason
+- `#/live` — the 402 token-bearing records, linked from the accounting strip: name, category, TVL, market cap and cap/TVL, the priced peers kept off the board. Records set aside stay a count in that strip, with the reason for each.
 
 Read from disk, no network, no framework.
 
